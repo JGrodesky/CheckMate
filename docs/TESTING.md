@@ -1,0 +1,107 @@
+# Testing notes
+
+`mvn test` runs every automated test in this build (41 at the time of writing). The table maps the
+test cases in the design document to the code that runs them, so a reviewer can go from the
+document to a test and back.
+
+## Which tests exist and why
+
+There are no tests for the screens. Buttons, labels, layout and colours are obvious the moment the
+app is opened, and the tests would only repeat what a person sees. The tests instead cover the
+things that are easy to get wrong and hard to notice: how flags are decided, what is written to
+disk, whether a saved game can be changed by accident, whether hints are legal for the position
+that is really on the board, whether the three-request limit holds for each player, and whether the
+classifier can be added later without changing anything else.
+
+Chess rules were checked separately against the standard move-count positions (the start position,
+"Kiwipete" and four others) while this build was being prepared.
+
+## Traceability
+
+| Doc test | What it covers | Where it lives |
+| --- | --- | --- |
+| 2.2.1.1 | `MoveRecord::create`: direct reversals, unchanged advantage, neutral and unavailable endpoints | `model/MoveRecordTest` |
+| 2.2.2.1 | `HistoryService::recordAccepted` and `findGameChanging` on toy G1 and G2 | `application/HistoryServiceTest` |
+| 2.2.2.2 | `HistoryService::loadHistory` returns the game that is still being played | `application/HistoryServiceTest` |
+| 2.2.2.3 | A failed save is reported and the move stays in memory | `application/HistoryServiceTest` |
+| 2.2.3.1 | `ReplayService::createBranch` and `returnToOriginal` at plies 1 and 3 | `application/ReplayServiceTest` |
+| 2.2.3.2 | `ReplayService::playAlternative` applied three times to B1 | `application/ReplayServiceTest` |
+| 2.2.3.3 | Bad plies and an illegal alternative are refused and change nothing | `application/ReplayServiceTest` |
+| 2.2.4.1 | `MatchRepository::save`, `load` and `saveBranch`: bytes of the originals before and after a branch is saved, the branch file decoded with the format in `STORAGE.md` | `data/MatchRepositoryTest` |
+| 2.2.4.2 | A hand-edited flag is calculated again from the evaluations | `data/MatchRepositoryTest` |
+| 2.2.4.3 | Missing and corrupt games are told apart; unreadable files are left out of the list | `data/MatchRepositoryTest` |
+| 2.2.5.1 | `HintService::legalHints`: sizes 0, 2, 3, 3, 1, distinct promotions, one log event per request | `application/HintServiceTest` |
+| 2.2.5.2 | A limit outside 1 to 3 is refused before rules or log; a failing log does not stop the hints | `application/HintServiceTest` |
+| 2.2.6.1 | `HintBudget`: three requests per player per game, separate counts, reset, side to move | `application/HintBudgetTest` |
+| 2.3.1 | `PredictionService::predict`: no model, unreadable FENs, a failing classifier, the cache | `application/PredictionServiceTest` |
+| 2.3.2 | `PredictionService::withInstalledModel`: a listed provider, none, a failing one, a missing class, the next one after a failure | `application/PredictionServiceTest` |
+| 2.3.3 | No package except `ml` imports `ml`, and the layers only point downwards | `architecture/LayeringTest` |
+| 3.3.1 | Play P0 to P3, reopen from history, flags against the reversal rule, the unavailable-at-P1 run | `system/MatchHistorySystemTest` |
+| 3.3.2 | Try `d2d4` and `d7d5` at ply 1 of saved G1, return, reopen; original file unchanged byte for byte | `system/AlternativeLineSystemTest` |
+| 3.4.1 | Suggestions in a saved game and on a branch; balanced-move fallback; empty list at Z; no classifier | `system/RecommendationSystemTest` |
+| 3.5.1 | Hints at P0 and at A1 on a branch: three distinct legal moves, Black moves at A1, no prediction calls, no change to the board or history, log rows | `system/LegalHintSystemTest` |
+| 3.5.2 | Three hint requests per player per game, refused fourth request, reset, empty result costs nothing | `system/LegalHintSystemTest` |
+| 4.3 | Twenty requests (ten evaluations, ten recommendations), slowest under 2.000 s | `system/PerformanceAcceptanceTest` |
+
+Tests 2.2.2.2, 2.2.2.3, 2.2.3.3, 2.2.4.2, 2.2.4.3, 2.2.5.2, 2.2.6.1, 2.3.1 to 2.3.3, 3.4.1 and
+3.5.2 were not in the first version of the design document. They were added to it,
+in the section where each one belongs, because each guards behavior that is easy to break and hard
+to see.
+
+Not covered here because they belong to Jude Grodesky's part: 2.1 (forest unit tests), 3.1
+(training run), 3.2 (prediction walkthrough) and 4.1 (accuracy on held-out data). Test 4.2 is the
+usability study with participants and cannot be automated. Its toy game is
+`Code/checkmate/samples/games/00000000-0000-0000-0000-000000000001.json` (SETUP.md says where to
+copy it).
+
+Every test has a readable name that starts with its document number, for example
+"Test 3.3.2 - try d2d4 and d7d5 at ply 1, return, reopen G1", so a failing test in the Maven report
+points straight to the document.
+
+## Fixtures
+
+`src/test/java/com/checkmate/Fixtures.java` holds the toy data from the document: the nine FENs
+(P0 to P3, A1 to A3, H and Z), the game ids G1, G2 and B1, the moves, and the fixed evaluations
+with model version `toy-v1`. It also has two repository doubles (one that records every save, one
+whose saves always fail) and a predictor double that answers from a fixed table and remembers what
+it was asked.
+
+The expected results in the tests are written out by hand from the document instead of being
+computed with the code under test. If the production code and the expectation shared a bug, the
+test would not notice it.
+
+## How the system tests work
+
+Each system test builds the real objects (`RulesAdapter`, `PredictionService`, `HistoryService`,
+`MatchRepository`, `GameService`, `ReplayService`, `HintService`) on a temporary folder and uses
+them the way the screens do. They look at files and returned records only, so they run without a
+display.
+
+- `MatchHistorySystemTest` counts classifier calls to show that opening a saved game asks for no
+  new prediction, and plays through the real game-end rules.
+- `LegalHintSystemTest` counts classifier calls around hint requests as well.
+- `AlternativeLineSystemTest` compares the raw bytes of the original file before and after
+  branching, which is the strongest check that the original was not modified.
+
+## Performance run (test 4.3)
+
+The test installs the trained model if there is one on the class path (`PredictionService
+.withInstalledModel()`) and otherwise falls back to the small model in
+`src/test/java/com/checkmate/TestPositionModel.java`. It prints which one it used, followed by all
+twenty timings with the operation and the FEN. The first measured request at each position starts
+from an empty cache, as the document asks, and the limit applies to the slowest request, not the
+average.
+
+With the test model the slowest request takes a few milliseconds on a normal laptop. That number
+says nothing about the trained forest. The acceptance run for 4.3 has to be repeated once the
+forest is added; no change to the test is needed for that. If the forest turns out to be slow, the
+first thing to look at is whether its feature extraction repeats work for every candidate move.
+
+## Running the tests
+
+```bash
+cd CheckMate-2/Code/checkmate        # on Windows: cd CheckMate-2\Code\checkmate
+mvn test
+```
+
+The test folder only needs JUnit 5, which Maven downloads on the first run.

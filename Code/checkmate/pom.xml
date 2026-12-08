@@ -9,6 +9,7 @@
   <version>0.1.0-SNAPSHOT</version>
   <packaging>jar</packaging>
   <name>Check-Mate</name>
+  <description>Two-player chess with post-game review, powered by a position classifier.</description>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
@@ -26,11 +27,32 @@
   </dependencies>
 
   <build>
+    <finalName>checkmate</finalName>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.2.5</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.4.1</version>
+        <configuration>
+          <archive>
+            <manifest>
+              <mainClass>com.checkmate.CheckMateApp</mainClass>
+            </manifest>
+          </archive>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.2.0</version>
+        <configuration>
+          <mainClass>com.checkmate.CheckMateApp</mainClass>
+        </configuration>
       </plugin>
     </plugins>
   </build>

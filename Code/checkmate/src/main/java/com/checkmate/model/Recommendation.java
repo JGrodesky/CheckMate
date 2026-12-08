@@ -1,9 +1,10 @@
 package com.checkmate.model;
 
-/** One recommended move, the position it leads to and that position's evaluation (Figure C4). */
+/** One suggested move, the position it leads to and the classifier's verdict on that position. */
 public record Recommendation(Move move, Position resulting, EvaluationResult evaluation) {
 
+    /** True when the classifier gave the resulting position exactly this label. */
     public boolean favors(Advantage side) {
-        throw new UnsupportedOperationException("TODO: not implemented yet");
+        return side != null && evaluation != null && evaluation.hasLabel() && evaluation.label() == side;
     }
 }

@@ -1,6 +1,6 @@
 package com.checkmate.model;
 
-/** Whether an evaluation could be produced for a position. */
+/** Whether the classifier could produce a result for a position. */
 public enum EvalStatus {
     OK,
     UNAVAILABLE,

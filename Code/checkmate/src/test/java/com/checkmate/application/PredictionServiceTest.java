@@ -6,24 +6,24 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.checkmate.Fixtures;
+import com.checkmate.ml.PositionFen;
+import com.checkmate.ml.RandomForest;
 import com.checkmate.model.Advantage;
 import com.checkmate.model.EvalStatus;
 import com.checkmate.model.EvaluationResult;
 import java.io.IOException;
-import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Enumeration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Checks the one place where the classifier joins the app. These tests are what make it safe to add
- * the trained model later without changing any other class: a missing or broken model must leave
- * the app working, and a working one must be picked up without any code change here.
+ * Checks the one place where the classifier joins the app. A missing or broken model file must
+ * leave the app working without a model, and a working one must be picked up and used.
  */
 public class PredictionServiceTest {
 
@@ -112,104 +112,114 @@ public class PredictionServiceTest {
         assertFalse(service.hasTrainedModel());
     }
 
-    // ------------------------------------------------------- picking up a model by itself
+    // ------------------------------------------------------- loading the one trained forest
 
     @Test
-    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel installs a listed provider")
-    void listedProviderIsInstalled() throws IOException {
-        ClassLoader loader = loaderListing(GoodProvider.class.getName());
+    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel installs the forest read from the model file")
+    void modelFileIsInstalled() throws IOException {
+        Path file = folder.resolve("rf-v1.model");
+        tinyForest().save(file);
 
-        PredictionService service = PredictionService.withInstalledModel(loader);
+        PredictionService service = installedFrom(file);
 
         assertTrue(service.hasTrainedModel());
-        assertEquals("good-v1", service.modelVersion());
-        EvaluationResult result = service.predict(Fixtures.P0_FEN);
-        assertEquals(Advantage.WHITE, result.label());
-        assertEquals("good-v1", result.modelVersion());
+        assertEquals("rf-v1", service.modelVersion());
+        EvaluationResult start = service.predict(Fixtures.P0_FEN);
+        assertEquals(Advantage.WHITE, start.label());
+        assertEquals("rf-v1", start.modelVersion());
+        assertEquals(Advantage.BLACK, service.predict(Fixtures.H_FEN).label());
     }
 
     @Test
-    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel with nothing listed stays in no-model mode")
-    void nothingListed() throws IOException {
-        PredictionService service = PredictionService.withInstalledModel(loaderListing());
+    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel installs a forest that learned from piece counts")
+    void modelFileKeepsPieceCountSplits() throws IOException {
+        // Queens on six different squares are WHITE; two bare kings are NEUTRAL. Only the number of
+        // White queens (feature 76) tells them apart, so the saved trees contain count splits.
+        List<PositionFen> rows = new ArrayList<>();
+        for (String squares : new String[] {"1Q6/8", "2Q5/8", "8/3Q4", "8/4Q3", "8/5Q2", "8/6Q1"}) {
+            for (int i = 0; i < 3; i++) {
+                rows.add(PositionFen.fromFen("k7/8/8/8/8/" + squares + "/K7 w - - 0 1", 0));
+            }
+        }
+        for (int i = 0; i < 18; i++) {
+            rows.add(PositionFen.fromFen("k7/8/8/8/8/8/8/K7 w - - 0 1", 1));
+        }
+        RandomForest forest = new RandomForest();
+        forest.fit(rows);
+        Path file = folder.resolve("counts.model");
+        forest.save(file);
+
+        PredictionService service = installedFrom(file);
+
+        assertTrue(service.hasTrainedModel());
+        // A queen on a square that was never in the training rows, and a board with no queen.
+        assertEquals(Advantage.WHITE, service.predict("k7/8/8/8/3Q4/8/8/K7 w - - 0 1").label());
+        assertEquals(Advantage.NEUTRAL, service.predict("k7/8/8/8/8/8/8/K7 w - - 0 1").label());
+    }
+
+    @Test
+    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel with no model file stays in no-model mode")
+    void missingModelFile() {
+        PredictionService service = installedFrom(folder.resolve("missing.model"));
+
+        assertFalse(service.hasTrainedModel());
+        assertEquals(PredictionService.NO_MODEL_VERSION, service.modelVersion());
+        assertEquals(EvalStatus.UNAVAILABLE, service.predict(Fixtures.P0_FEN).status());
+    }
+
+    @Test
+    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel with a file that is not a forest stays in no-model mode")
+    void fileThatIsNotAForest() throws IOException {
+        Path file = folder.resolve("junk.model");
+        Files.writeString(file, "this is not a forest");
+
+        PredictionService service = installedFrom(file);
 
         assertFalse(service.hasTrainedModel());
         assertEquals(EvalStatus.UNAVAILABLE, service.predict(Fixtures.P0_FEN).status());
     }
 
     @Test
-    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel skips a provider that fails to load")
-    void failingProviderIsSkipped() throws IOException {
-        PredictionService service = PredictionService.withInstalledModel(
-                loaderListing(FailingProvider.class.getName()));
+    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel with a cut-off model file stays in no-model mode")
+    void cutOffModelFile() throws IOException {
+        Path whole = folder.resolve("whole.model");
+        tinyForest().save(whole);
+        byte[] bytes = Files.readAllBytes(whole);
+        Path cut = folder.resolve("cut.model");
+        Files.write(cut, java.util.Arrays.copyOf(bytes, bytes.length / 2));
+
+        PredictionService service = installedFrom(cut);
 
         assertFalse(service.hasTrainedModel());
         assertEquals(EvalStatus.UNAVAILABLE, service.predict(Fixtures.P0_FEN).status());
-    }
-
-    @Test
-    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel skips a listed class that does not exist")
-    void missingProviderClassIsSkipped() throws IOException {
-        PredictionService service = PredictionService.withInstalledModel(
-                loaderListing("com.example.NoSuchProvider"));
-
-        assertFalse(service.hasTrainedModel());
-    }
-
-    @Test
-    @DisplayName("Test 2.3.2 - PredictionService::withInstalledModel uses the next provider when the first fails")
-    void nextProviderIsTried() throws IOException {
-        PredictionService service = PredictionService.withInstalledModel(
-                loaderListing(FailingProvider.class.getName(), GoodProvider.class.getName()));
-
-        assertTrue(service.hasTrainedModel());
-        assertEquals("good-v1", service.modelVersion());
     }
 
     // ----------------------------------------------------------------------------- helpers
 
-    /** A provider that works. It has to be public with a public no-argument constructor. */
-    public static class GoodProvider implements ClassifierProvider {
-        @Override
-        public String version() {
-            return "good-v1";
+    /** A small forest that calls the start position WHITE and the pawn-up position BLACK. */
+    private static RandomForest tinyForest() {
+        List<PositionFen> rows = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            rows.add(PositionFen.fromFen(Fixtures.P0_FEN, 0));
+            rows.add(PositionFen.fromFen(Fixtures.H_FEN, 2));
         }
-
-        @Override
-        public PredictionService.Classifier load() {
-            return PredictionService.Classifier.labels("good-v1", fen -> Advantage.WHITE);
-        }
+        RandomForest forest = new RandomForest();
+        forest.fit(rows);
+        return forest;
     }
 
-    /** A provider whose model cannot be loaded, like a missing forest file. */
-    public static class FailingProvider implements ClassifierProvider {
-        @Override
-        public String version() {
-            return "failing-v1";
-        }
-
-        @Override
-        public PredictionService.Classifier load() throws Exception {
-            throw new IOException("forest file not found");
-        }
-    }
-
-    /**
-     * A class loader that sees exactly the providers written into a services file in the temp folder,
-     * and none from the real class path. That keeps the tests the same whether or not a real model
-     * has been added to the project by then.
-     */
-    private ClassLoader loaderListing(String... providerClassNames) throws IOException {
-        Path services = folder.resolve("META-INF").resolve("services");
-        Files.createDirectories(services);
-        Files.writeString(services.resolve(ClassifierProvider.class.getName()),
-                String.join("\n", providerClassNames) + "\n");
-        URL[] urls = {folder.toUri().toURL()};
-        return new URLClassLoader(urls, PredictionServiceTest.class.getClassLoader()) {
-            @Override
-            public Enumeration<URL> getResources(String name) throws IOException {
-                return findResources(name);
+    /** Runs withInstalledModel() with the model file pointed at the given path. */
+    private static PredictionService installedFrom(Path file) {
+        String before = System.getProperty("checkmate.model");
+        System.setProperty("checkmate.model", file.toString());
+        try {
+            return PredictionService.withInstalledModel();
+        } finally {
+            if (before == null) {
+                System.clearProperty("checkmate.model");
+            } else {
+                System.setProperty("checkmate.model", before);
             }
-        };
+        }
     }
 }

@@ -12,22 +12,19 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * Guards the dependency rules that keep the two halves of the project apart.
- *
- * The classifier code (package ml) is written separately and plugged in through
- * PredictionService.Classifier and ClassifierProvider. If any of the other packages started
- * importing ml directly, adding the trained model would mean editing them again. The other rules
- * keep the layers pointing one way: ui, then application, then data, then model.
+ * Guards the dependency rules that keep the layers pointing one way: ui, then application, then
+ * ml and data, then model. The classifier code (package ml) is called only by the application
+ * layer, through PredictionService, and itself uses nothing but the shared model package.
  */
 class LayeringTest {
 
     private static final Path SOURCES = Path.of("src", "main", "java", "com", "checkmate");
 
     @Test
-    @DisplayName("Test 2.3.3 - application, data, model and ui do not use the ml package")
+    @DisplayName("Test 2.3.3 - only the application layer uses the ml package")
     void nothingOutsideMlImportsMl() throws IOException {
         List<String> offenders = new ArrayList<>();
-        for (String layer : new String[] {"application", "data", "model", "ui"}) {
+        for (String layer : new String[] {"data", "model", "ui"}) {
             offenders.addAll(filesMentioning(SOURCES.resolve(layer), "com.checkmate.ml"));
         }
         offenders.addAll(filesMentioning(SOURCES.resolve("CheckMateApp.java"), "com.checkmate.ml"));
@@ -43,6 +40,8 @@ class LayeringTest {
         offenders.addAll(filesMentioning(SOURCES.resolve("data"), "com.checkmate.application",
                 "com.checkmate.ui"));
         offenders.addAll(filesMentioning(SOURCES.resolve("application"), "com.checkmate.ui"));
+        offenders.addAll(filesMentioning(SOURCES.resolve("ml"), "com.checkmate.application",
+                "com.checkmate.data", "com.checkmate.ui"));
         assertTrue(offenders.isEmpty(), "these files point the wrong way: " + offenders);
     }
 

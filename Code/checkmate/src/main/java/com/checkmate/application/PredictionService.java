@@ -1,23 +1,22 @@
 package com.checkmate.application;
 
+import com.checkmate.ml.PositionFen;
+import com.checkmate.ml.RandomForest;
 import com.checkmate.model.Advantage;
 import com.checkmate.model.EvaluationResult;
-import java.util.Iterator;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.ServiceConfigurationError;
-import java.util.ServiceLoader;
 import java.util.function.Function;
 
 /**
  * Asks the classifier who is ahead in a position.
  *
- * This class is the only place the rest of the app talks to the classifier, and it knows nothing
- * about how the classifier works. All it needs is something that turns a FEN into an
- * {@link EvaluationResult} (the {@link Classifier} interface below). The trained model is plugged in
- * through {@link ClassifierProvider} and {@link #withInstalledModel()}, so the classifier code can
- * be added later without touching anything that is here.
+ * This class is the only place the rest of the app talks to the classifier. All it needs is
+ * something that turns a FEN into an {@link EvaluationResult} (the {@link Classifier} interface
+ * below), which also lets tests put in a fixed table of answers. The app itself uses the one trained
+ * {@link RandomForest}, which {@link #withInstalledModel()} loads and installs.
  *
  * Until a classifier is installed every answer is UNAVAILABLE with the version "no-model". The
  * board, the move list, the storage format and both review screens already handle that answer, so
@@ -72,31 +71,21 @@ public class PredictionService {
     }
 
     /**
-     * Builds a service and installs the trained model if the classifier code is on the class path.
-     *
-     * It looks for a {@link ClassifierProvider} with {@link ServiceLoader}. The first provider that
-     * loads without an error wins. A provider that is missing, broken or throws while loading is
-     * reported on stderr and skipped, which leaves the service in its normal no-model state.
+     * Builds a service and installs the one trained forest, read once from the model file (see
+     * {@link RandomForest#loadModel()}). If the file is missing or cannot be read, one line goes to
+     * stderr and the service stays in its normal no-model state.
      */
     public static PredictionService withInstalledModel() {
-        return withInstalledModel(PredictionService.class.getClassLoader());
-    }
-
-    /** Same as {@link #withInstalledModel()} but looks for providers through a given class loader. */
-    public static PredictionService withInstalledModel(ClassLoader loader) {
         PredictionService service = new PredictionService();
-        Iterator<ClassifierProvider> providers = ServiceLoader.load(ClassifierProvider.class, loader).iterator();
-        while (true) {
-            try {
-                if (!providers.hasNext()) {
-                    break;
-                }
-                ClassifierProvider provider = providers.next();
-                service.install(provider.load(), provider.version());
-                break;
-            } catch (Exception | ServiceConfigurationError | LinkageError e) {
-                System.err.println("Could not load the trained model: " + e);
-            }
+        try {
+            RandomForest forest = RandomForest.loadModel();
+            // The forest is always given the canonical six-field FEN from Board, so it gets the side to
+            // move, castling rights, en passant square and both move counters. A four-field FEN gets
+            // the counters 0 and 1.
+            service.install(Classifier.labels(RandomForest.VERSION,
+                    fen -> forest.evaluate(PositionFen.fromFen(Board.parse(fen).toFen()))), RandomForest.VERSION);
+        } catch (IOException | RuntimeException e) {
+            System.err.println("Could not load the trained model: " + e);
         }
         return service;
     }

@@ -41,7 +41,7 @@ Code: *File → Open Folder…* on that folder, then *Terminal → New Terminal*
    mvn test
    ```
 
-   All 41 tests should pass in a few seconds. The output shows `Tests run: 41, Failures: 0, Errors: 0`
+   All 46 tests should pass in a few seconds. The output shows `Tests run: 46, Failures: 0, Errors: 0`
    and ends with `BUILD SUCCESS`.
 
 2. **Test, build and start the app with one command.** `mvn package` runs the tests first, so a
@@ -157,34 +157,32 @@ The file format is documented in [`docs/STORAGE.md`](docs/STORAGE.md).
 
 ## Plugging in the trained model
 
-No classifier is bundled. Without one, `PredictionService` answers `UNAVAILABLE` (model version
-`no-model`) for every position. The game, the history screens and the storage format all handle
-that, so nothing breaks while the classifier is still being built.
+The trained model is one Random Forest, `com.checkmate.ml.RandomForest`. The training step saves it
+to a single model file, and `PredictionService.withInstalledModel()` reads that file once when the
+app starts and installs the forest. `CheckMateApp` already starts with that call. The file comes from
 
-`PredictionService` is the only class that talks to the classifier, and it does not know the `ml`
-package exists. The classifier side joins in with two small additions and does not edit anything
-that is already here:
+- the system property `checkmate.model`, for example
+  `java -Dcheckmate.model=C:\models\rf-v1.model -jar target\checkmate.jar`, or
+- if that is not set, the bundled resource `src/main/resources/rf-v1.model`.
 
-1. A class that implements `com.checkmate.application.ClassifierProvider` (a version string and a
-   `load()` method that returns a `PredictionService.Classifier`).
-2. A file `src/main/resources/META-INF/services/com.checkmate.application.ClassifierProvider`
-   containing that class name.
+`com.checkmate.ml.Trainer` makes the file from the Kaggle data (see below). No model file is bundled
+yet. If there is none, or it cannot be read, the app prints one line to the
+error output and carries on: `PredictionService` answers `UNAVAILABLE` (model version `no-model`)
+for every position. The game, the history screens and the storage format all handle that, so
+nothing breaks while the model is still being trained. `docs/CLASSIFIER_HANDOFF.md` shows how to
+download the data and run the trainer, and `PredictionServiceTest` covers a good file, a missing one
+and a broken one.
 
-`CheckMateApp` already starts with `PredictionService.withInstalledModel()`, which finds the
-provider when the app starts. If the provider is missing or its `load()` fails, the app prints a
-line to the error output and carries on without a model. `docs/CLASSIFIER_HANDOFF.md` has a worked
-example, and `PredictionServiceTest` shows each of these cases in code.
-
-Two tests protect this arrangement: `LayeringTest` fails if any package other than `ml` starts
-importing `ml`, and `PerformanceAcceptanceTest` uses the installed model automatically when there
-is one.
+Two tests protect this arrangement: `LayeringTest` fails if any package other than `application`
+imports `ml`, or if `ml` imports anything except `model`, and `PerformanceAcceptanceTest` uses the
+installed model automatically when there is one.
 
 ## Command line
 
 ```bash
 cd CheckMate-2/Code/checkmate
 
-mvn test                 # 41 tests
+mvn test                 # 46 tests
 mvn package              # runs the tests, then builds target/checkmate.jar with a Main-Class manifest
 mvn compile exec:java    # run from Maven without building the jar
 java -jar target/checkmate.jar
@@ -200,22 +198,26 @@ src/main/java/com/checkmate/
 ├── model/                     Move, Position, MoveRecord, GameSession, ReplayBranch, results
 ├── data/                      JSON reader/writer, MatchRepository, HintUsageLog
 ├── application/               rules engine, services (game, history, replay, hints, recommender),
-│                              PredictionService and ClassifierProvider
-├── ml/                        dataset/forest shells owned by the ML part
+│                              PredictionService (loads the one forest)
+├── ml/                        the Random Forest: Dataset, PositionFen (a full FEN and a label),
+│                              TreeNode, DecisionTree, RandomForest, and Trainer (builds the model
+│                              file from the CSV)
 └── ui/                        theme, board, move list, timeline, play and review screens
 ```
 
-The dependency direction is one way: `ui → application → data → model`. The `ml` package is not
-referenced by any of them; it is plugged in through `PredictionService`.
+The dependency direction is one way: `ui → application → data → model`, and `application → ml →
+model`. Only `PredictionService` uses the `ml` package.
 
 ## Tests
 
-`mvn test` runs 41 tests. There are no tests for the screens, only for the parts that are hard to
+`mvn test` runs 46 tests. There are no tests for the screens, only for the parts that are hard to
 check by looking at the app.
 
 - `MoveRecordTest` (2.2.1.1), `HistoryServiceTest` (2.2.2.1 to 2.2.2.3), `ReplayServiceTest`
   (2.2.3.1 to 2.2.3.3), `MatchRepositoryTest` (2.2.4.1 to 2.2.4.3), `HintServiceTest` (2.2.5.1 and
   2.2.5.2) and `HintBudgetTest` (2.2.6.1).
+- `DecisionTreeTest` (2.1.3.8 and 2.1.3.9) and `PositionFenTest` (2.1.7.5 and 2.1.7.6) cover how the
+  forest splits a node and how a position becomes 84 features, piece counts included.
 - `PredictionServiceTest` (2.3.1 and 2.3.2) and `LayeringTest` (2.3.3) cover the seam with the
   classifier.
 - `MatchHistorySystemTest` (3.3.1), `AlternativeLineSystemTest` (3.3.2),
@@ -235,7 +237,8 @@ parts of the corrected project document.
 - Rename and delete for saved games, and a title and end time in the game file.
 - `GameController`, the play screen's way into `GameService`.
 - A hand-written sample game for the usability session.
-- `ClassifierProvider`, the plug-in point for the trained model.
+- Loading the one trained forest from a model file (`RandomForest::loadModel`, called by
+  `PredictionService::withInstalledModel`).
 - A captured-pieces tray and a White/Black move sheet on the play screen (screen details only).
 
 ## Limits

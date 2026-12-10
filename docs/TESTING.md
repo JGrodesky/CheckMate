@@ -1,6 +1,6 @@
 # Testing notes
 
-`mvn test` runs every automated test in this build (41 at the time of writing). The table maps the
+`mvn test` runs every automated test in this build (46 at the time of writing). The table maps the
 test cases in the design document to the code that runs them, so a reviewer can go from the
 document to a test and back.
 
@@ -20,6 +20,10 @@ Chess rules were checked separately against the standard move-count positions (t
 
 | Doc test | What it covers | Where it lives |
 | --- | --- | --- |
+| 2.1.3.8 | `DecisionTree::splitNode` tries more features when the sampled ones cannot split a node, and leaves identical rows as one mixed leaf | `ml/DecisionTreeTest` |
+| 2.1.3.9 | `DecisionTree::splitNode` splits on the White queen count when the queen is on a different square in every row, and the tree then recognises a queen on a new square | `ml/DecisionTreeTest` |
+| 2.1.7.5 | `PositionFen::fromFen` has 84 features and counts 8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1 pieces at the start; features 70 to 83 are numbers | `ml/PositionFenTest` |
+| 2.1.7.6 | `PositionFen::fromFen` counts follow the pieces whatever their squares, side to move or clocks; `countFeature` maps each letter | `ml/PositionFenTest` |
 | 2.2.1.1 | `MoveRecord::create`: direct reversals, unchanged advantage, neutral and unavailable endpoints | `model/MoveRecordTest` |
 | 2.2.2.1 | `HistoryService::recordAccepted` and `findGameChanging` on toy G1 and G2 | `application/HistoryServiceTest` |
 | 2.2.2.2 | `HistoryService::loadHistory` returns the game that is still being played | `application/HistoryServiceTest` |
@@ -34,8 +38,8 @@ Chess rules were checked separately against the standard move-count positions (t
 | 2.2.5.2 | A limit outside 1 to 3 is refused before rules or log; a failing log does not stop the hints | `application/HintServiceTest` |
 | 2.2.6.1 | `HintBudget`: three requests per player per game, separate counts, reset, side to move | `application/HintBudgetTest` |
 | 2.3.1 | `PredictionService::predict`: no model, unreadable FENs, a failing classifier, the cache | `application/PredictionServiceTest` |
-| 2.3.2 | `PredictionService::withInstalledModel`: a listed provider, none, a failing one, a missing class, the next one after a failure | `application/PredictionServiceTest` |
-| 2.3.3 | No package except `ml` imports `ml`, and the layers only point downwards | `architecture/LayeringTest` |
+| 2.3.2 | `PredictionService::withInstalledModel`: a good model file is installed as `rf-v1`; a missing file, a file that is not a forest and a cut-off file each leave the app without a model; a forest trained on queen counts is installed and still tells a queen on a new square from none | `application/PredictionServiceTest` |
+| 2.3.3 | Only `application` imports `ml`, `ml` imports only `model`, and the layers only point downwards | `architecture/LayeringTest` |
 | 3.3.1 | Play P0 to P3, reopen from history, flags against the reversal rule, the unavailable-at-P1 run | `system/MatchHistorySystemTest` |
 | 3.3.2 | Try `d2d4` and `d7d5` at ply 1 of saved G1, return, reopen; original file unchanged byte for byte | `system/AlternativeLineSystemTest` |
 | 3.4.1 | Suggestions in a saved game and on a branch; balanced-move fallback; empty list at Z; no classifier | `system/RecommendationSystemTest` |
@@ -43,7 +47,7 @@ Chess rules were checked separately against the standard move-count positions (t
 | 3.5.2 | Three hint requests per player per game, refused fourth request, reset, empty result costs nothing | `system/LegalHintSystemTest` |
 | 4.3 | Twenty requests (ten evaluations, ten recommendations), slowest under 2.000 s | `system/PerformanceAcceptanceTest` |
 
-Tests 2.2.2.2, 2.2.2.3, 2.2.3.3, 2.2.4.2, 2.2.4.3, 2.2.5.2, 2.2.6.1, 2.3.1 to 2.3.3, 3.4.1 and
+Tests 2.1.3.8, 2.1.3.9, 2.1.7.5, 2.1.7.6, 2.2.2.2, 2.2.2.3, 2.2.3.3, 2.2.4.2, 2.2.4.3, 2.2.5.2, 2.2.6.1, 2.3.1 to 2.3.3, 3.4.1 and
 3.5.2 were not in the first version of the design document. They were added to it,
 in the section where each one belongs, because each guards behavior that is easy to break and hard
 to see.
@@ -85,8 +89,8 @@ display.
 
 ## Performance run (test 4.3)
 
-The test installs the trained model if there is one on the class path (`PredictionService
-.withInstalledModel()`) and otherwise falls back to the small model in
+The test installs the trained model if there is one (`PredictionService.withInstalledModel()` reads
+`-Dcheckmate.model` or the bundled `rf-v1.model`) and otherwise falls back to the small model in
 `src/test/java/com/checkmate/TestPositionModel.java`. It prints which one it used, followed by all
 twenty timings with the operation and the FEN. The first measured request at each position starts
 from an empty cache, as the document asks, and the limit applies to the slowest request, not the

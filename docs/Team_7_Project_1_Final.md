@@ -48,10 +48,12 @@
   * [2. Unit+component testing](#2-unitcomponent-testing)
     * [2.1 Random Forest Classes](#21-random-forest-classes)
     * [2.2 Match history replay and legal hints](#22-match-history-replay-and-legal-hints)
+    * [2.3 Classifier plug-in](#23-classifier-plug-in)
   * [3. System-wise testing](#3-system-wise-testing)
     * [3.1 Training](#31-training)
     * [3.2 Prediction](#32-prediction)
     * [3.3 Match history and game-changing moves:](#33-match-history-and-game-changing-moves)
+    * [3.4 Move recommender](#34-move-recommender)
     * [3.5 Legal hints](#35-legal-hints)
   * [4. Acceptance testing for non-functional requirements](#4-acceptance-testing-for-non-functional-requirements)
     * [4.1 Accuracy: Overall accuracy on held-out data](#41-accuracy-overall-accuracy-on-held-out-data)
@@ -85,16 +87,18 @@ Section 2 defines terms used throughout this document. Section 3 lists the user 
 | **Stockfish** | A free, very strong chess engine. It is used in this project only to generate the "ground truth" evaluation scores used to train the classifier — it is not used to play moves in the app itself. |
 | **Random Forest** | A machine-learning algorithm that builds many decision trees from a dataset and combines their votes to make a single, more reliable prediction. Used in this project to predict which side is favored in a position. |
 | **Classifier** | A trained model that assigns a category (here, an "evaluation bucket") to new, unseen input rather than predicting an exact number. |
-| **Feature vector** | The list of numeric measurements taken from a chess position (material balance, mobility, king safety, etc.) that is fed into the classifier. |
+| **Features** | What the classifier reads from a position's FEN: the 64 squares as piece letters, the side to move, the four castling rights, the en passant square and the half-move and full-move counters, and how many pieces of each kind are on the board (84 in all). The classifier splits on the squares and the other labels directly and on the counters and piece counts with a threshold. No piece is given a point value. |
 | **Evaluation bucket** | One of a small number of categories ( "White advantage," "Balanced," "Black advantage") that a continuous centipawn score is sorted into so it can be predicted by a classifier. |
 | **Swing move** | A move after which the predicted evaluation bucket changes sharply from the bucket before the move — i.e., a move that noticeably shifted who appears to be ahead. |
 | **Legal move generation** | The process of determining, for a given position, every move that is allowed under the rules of chess.  |
 | **Predicted Advantage**  | The side that the classifier predicts is currently favored in a chess position. |
 | **Board Position** | The arrangement of the chess pieces on the board at a specific point in the game. |
-| **Alternative Path** | A different sequence of moves explored from a previous position instead of continuing with the original game. |
+| **Alternative Path** | A different sequence of moves explored from a previous position instead of continuing with the original game. It is stored as a separate branch file and never changes the original game. |
 | **Prediction Result** | The result produced by the classifier indicating which side is predicted to have the advantage. |
 | **Usability** | The degree to which a system is easy to learn, understand, navigate, and use effectively by its intended users. |
 | **Game-Changing Move** | A move that causes the predicted advantage to change from one side to the other. |
+| **Legal hint** | One of up to three legal moves shown to a player who is stuck. They are picked at random from the legal moves and are not ranked, so a hint does not say that a move is good. |
+| **Hint request** | One press of "Get moves." Each side has three requests in a game. |
 
 # Requirement document
 
@@ -113,9 +117,13 @@ Section 2 defines terms used throughout this document. Section 3 lists the user 
 
    Rationale**:** This allows players to review important moments in their games and understand how different decisions could have changed the predicted outcome. It also provides a way to experiment with alternative moves instead of only reviewing the original game.
 
-3. At any point — while a game is being actively played, or while looking back at a finished one — the system shall be able to suggest a move for the player to consider.
+3. While looking back at a finished game in the match history, the system shall be able to suggest a move for the player to consider.
 
    Rationale: A recommendation allows users to explore paths they have not seen, and prevents them from getting stuck when they cannot determine alternate moves.
+
+4. While playing, the system shall be able to show a player who is stuck a few legal moves to think about, without saying which of them is best. Each player gets three such requests in a game.
+
+   Rationale: New users can get unstuck without the system playing for them. How often hints are used also shows how easy the application is to use (see the usability requirement).
 
 * **Non \- Functional**  
 1. Accuracy
@@ -143,10 +151,10 @@ Section 2 defines terms used throughout this document. Section 3 lists the user 
 
 | Description | Train a Random Forest classifier on a labeled dataset of chess positions (FEN strings paired with Stockfish centipawn evaluations) so it can predict an evaluation category for positions it has not seen before. |
 | :---- | :---- |
-| **Inputs and source** | A CSV dataset of (FEN, cp, mate) rows from the Kaggle “Chess Evaluations” dataset (kaggle.com/datasets/ronakbadhe/chess-evaluations); configuration values: the White/Neutral/Black centipawn threshold ( ±150cp), the mate-score cap used to convert forced-mate rows to a centipawn-equivalent value ( ±10,000cp) |
+| **Inputs and source** | A CSV dataset of (FEN, cp, mate) rows from the Kaggle “Chess Evaluations” dataset (kaggle.com/datasets/ronakbadhe/chess-evaluations); configuration values: the White/Neutral/Black centipawn threshold ( ±100cp), the mate-score cap used to convert forced-mate rows to a centipawn-equivalent value ( ±10,000cp); the number of rows to sample from the file (default 20,000) |
 | **Outputs** | A trained Random Forest model file saved to disk; a training report containing accuracy, a confusion matrix, per-feature importances, and a data-cleaning summary (how many rows were kept vs. dropped, and why). |
 | **Precondition** | The dataset file exists |
-| **Algorithm / Action** | 1\. Load each row of the dataset. 2\. Clean the row: if the FEN cannot be parsed into a valid board, drop the row and log it. If the row has a mate score instead of a usable cp value, convert it to the capped cp-equivalent value (a shorter mate scores closer to the ±10,000 cap than a longer one) and use that in place of cp. If the row has neither a usable cp value nor a mate score, drop the row and log it. 3\. Parse the cleaned row's FEN into a board representation and extract its feature vector (material balance, mobility, king safety, pawn structure, etc.); if any individual feature cannot be computed for a position (e.g., a divide-by-zero in a ratio feature), substitute a documented default value (0) for that feature only, rather than dropping the whole row. 4\. Label the row White / Neutral / Black by applying the configured centipawn threshold to its (possibly mate-derived) cp value. 5\. Split the cleaned, labeled rows into training and test sets (80% / 20%), stratified by class so the split doesn't skew class balance. 6\. Train the Random Forest implementation on the training set using the hyperparameters:  100 trees, no explicit max depth, minimum 5 instances per leaf, sqrt num features split candidates at each node. 7\. Evaluate on the held-out test set; record accuracy, confusion matrix, and feature importances; save the model to disk.classifier on the training set. 6\. Evaluate on the test set and record accuracy, confusion matrix, and feature importances. |
+| **Algorithm / Action** | 1\. Load the dataset: the file holds millions of rows and is ordered game by game, so a random sample of rows from the whole file is read (20,000 by default). 2\. Clean the row: if the FEN is not a full, well-formed six-field FEN, drop the row and log it. If the row has a mate score instead of a usable cp value, convert it to the capped cp-equivalent value (a shorter mate scores closer to the ±10,000 cap than a longer one) and use that in place of cp. If the row has neither a usable cp value nor a mate score, drop the row and log it. 3\. Read the cleaned row's FEN as the classifier's features: the 64 squares as piece letters, the side to move, the four castling rights, the en passant square (kept only if the side to move has a pawn that could capture there) and the half-move and full-move counters, plus how many of each of the twelve piece letters (P N B R Q K p n b r q k) are on the board, 84 features in all. No piece is given a point value: the classifier splits on the FEN's own labels, and on the two counters and the twelve piece counts, which are numbers. 4\. Check which side the sign of the score belongs to: a clear score should agree with the material on the board, which is measured separately for White-to-move and Black-to-move rows. A group that agrees less than half the time is taken to be written from the side to move and is flipped to White's point of view. Then label the row White / Neutral / Black by applying the configured centipawn threshold to its (possibly mate-derived) cp value. 5\. Split the cleaned, labeled rows into training and test sets (80% / 20%), stratified by class so the split doesn't skew class balance. 6\. Train the Random Forest implementation on the training set using the hyperparameters:  100 trees, sqrt num features split candidates at each node (if none of them can split a node, further features are tried in random order until one can). 7\. Evaluate on the held-out test set; record accuracy, confusion matrix, and feature importances; save the model to disk. |
 | **Postcondition** | A trained classifier exists that, given a new FEN, returns a predicted evaluation bucket and a probability for each bucket.  |
 
 ### 1.2 Test the classifier:
@@ -156,7 +164,7 @@ Section 2 defines terms used throughout this document. Section 3 lists the user 
 | **Inputs and source** | The trained model file produced by (loaded once and cached in memory); a single FEN string for the position to classify |
 | **Outputs** | A predicted class (White / Neutral / Black)  |
 | **Precondition** | A trained model file exists and loads successfully; the supplied FEN parses into a valid board position. |
-| **Algorithm / Action** | 1\. Load the trained model into memory if it isn't already loaded. 2\. Parse the supplied FEN; if it fails to parse, return an error rather than a classification 3\. Extract the position's feature vector, using the same default-value substitution rule as 1.1 step 3 for any feature that can't be computed. 4\. Pass the feature vector to the loaded model. 5\. Return the classification |
+| **Algorithm / Action** | 1\. Load the trained model into memory if it isn't already loaded. 2\. Parse the supplied FEN; if it fails to parse, return an error rather than a classification 3\. Read the position's full FEN: a four-field FEN (no move counters) is first completed with the counters 0 and 1, so the classifier always receives all six fields. 4\. Pass the position to the loaded model. 5\. Return the classification |
 | **Postcondition** | The caller receives a class label  |
 
 ### 2\. Match history and game-changing moves:
@@ -171,13 +179,23 @@ Section 2 defines terms used throughout this document. Section 3 lists the user 
 
 ### 3\. Move Recommender
 
-| Description | Given any legal board position — whether it is the current position in an active game or a position being viewed during match review — determine possible positive moves, and using the trained classifier, suggest one(s). |
+| Description | Given any legal board position being viewed in the match history (not during an active game), determine possible positive moves, and using the trained classifier, suggest one(s). |
 | :---- | :---- |
-| **Inputs and source** | The current board position (from an active game, or from a position selected during review); the trained classifier (produced by 1.1, accessed through 1.2). |
+| **Inputs and source** | The board position selected during review in the match history; the trained classifier (produced by 1.1, accessed through 1.2). |
 | **Outputs** | A list of candidate moves (or single pick), each with its predicted class. |
 | **Precondition** | A legal board position is available; a trained classifier is available via 1.1. |
-| **Algorithm / Action** | 1\. Generate every legal move from the position using the shared move-legality component. 2\. For each candidate move, compute the resulting FEN and obtain its predicted class by calling 1.2. 3\. Return positive move or moves. |
+| **Algorithm / Action** | 1\. Generate every legal move from the position using the shared move-legality component. 2\. For each candidate move, compute the resulting FEN and obtain its predicted class by calling 1.2. 3\. Return the moves predicted in favor of the side to move, or the balanced ones if there are none. |
 | **Postcondition** | A recommended move (or list of candidates) is available to present to the user. |
+
+### 4\. Legal hints:
+
+| Description | Show up to three legal moves for the player to think about, without ranking them or saying which is best, and record each request for the usability study. Each player gets three requests per game. |
+| :---- | :---- |
+| **Inputs and source** | The position on the board and the game it belongs to; the legal moves from the shared move-legality component (RulesAdapter); the count of requests already used by each side in that game. |
+| **Outputs** | A list of one to three distinct legal moves shown as “Legal moves to try”; one row in the hint log (request time, session, position ID and number of moves returned); the number of requests the side has left. |
+| **Precondition** | The game is active and the side to move has at least one request left. |
+| **Algorithm / Action** | 1\. Look up how many requests the side to move has left; if there are none, refuse and log nothing. 2\. Get every legal move for the position. 3\. Pick up to three of them at random, without asking the classifier. 4\. Write one row to the hint log; if the write fails, still show the hints. 5\. Count the request against that side unless no move was returned. |
+| **Postcondition** | The player sees legal moves to try. The board, the game and the saved history are unchanged. |
 
 * **Non \- Functional**  
 
@@ -195,7 +213,7 @@ Section 2 defines terms used throughout this document. Section 3 lists the user 
 
 # Architectural design
 
-We utilize a **four-layer** architecture: User Interface, Application, Machine Learning,  and Data. User Interface calls Application; Application Calls Machine Learning and Data, Machine Learning calls Data.. 
+We utilize a **four-layer** architecture: User Interface, Application, Machine Learning,  and Data. User Interface calls Application; Application calls Machine Learning and Data. 
 
 Our system's dependencies run in one direction: the UI calls match review and recommendation, those call the classifier and move-legality code, and those call the data storage. Each layer can be built and tested on its own, allowing for clean test logic and easy distribution amongst developers (team members.) 
 
@@ -209,7 +227,7 @@ This also organizes our non-functional requirements. Accuracy is only a measure 
 
 ![Layered architecture](images/fig_architecture_layers.png)
 
-The shared model package holds the data records and enums (such as Position, MoveRecord, EvaluationResult and Advantage) that every layer uses.
+The shared model package holds the data records and enums (such as Position, MoveRecord, EvaluationResult and Advantage) that every layer uses. The forest reaches the rest of the program only through PredictionService, which loads the one trained forest from its model file, so no other layer depends on how the forest works. A test (2.3.3) checks that only the application package uses the ml package, that ml uses nothing but the shared model package, and that the layers only depend downwards.
 
 # Structural modeling
 
@@ -240,16 +258,16 @@ RecommenderService uses RulesAdapter and PredictionService to build Recommendati
 | MoveRecord |
 | :---- |
 | Attributesply: int; move: Move; before: Position; after: Position; beforeEval: EvaluationResult; afterEval: EvaluationResult; gameChanging: boolean |
-| Operations**create(ply: int, move: Move, before: Position, after: Position, prior: EvaluationResult, next: EvaluationResult): MoveRecord** |
+| Operations**create(ply: int, move: Move, before: Position, after: Position, prior: EvaluationResult, next: EvaluationResult): MoveRecordisReversal(prior: EvaluationResult, next: EvaluationResult): booleanwhiteMoved(): booleanside(): Advantage** |
 
 An unchanged record of one move; only a direct WHITE/BLACK reversal sets gameChanging to true. 
 
 | HistoryService |
 | :---- |
-| Attributesrepository: MatchRepository; sessions: Map\<UUID, GameSession\> |
-| Operations**recordAccepted(gameId: UUID, move: Move, before: Position, after: Position, prior: EvaluationResult, next: EvaluationResult): MoveRecordlistGames(): List\<GameSummary\>loadHistory(gameId: UUID): GameSessionfindGameChanging(gameId: UUID): List\<MoveRecord\>** |
+| Attributesrepository: MatchRepository; sessions: Map\<UUID, GameSession\>; lastSave: SaveResult |
+| Operations**register(game: GameSession): voidsession(gameId: UUID): GameSessionrecordAccepted(gameId: UUID, move: Move, before: Position, after: Position, prior: EvaluationResult, next: EvaluationResult): MoveRecordsave(gameId: UUID): SaveResultlastSave(): SaveResultrename(gameId: UUID, title: String): StringlistGames(): List\<GameSummary\>deleteGame(gameId: UUID): booleandeleteAllGames(): intloadHistory(gameId: UUID): GameSessionfindGameChanging(gameId: UUID): List\<MoveRecord\>** |
 
-Records accepted moves, saves the original game and finds flagged moves.
+Records accepted moves, saves the original game and finds flagged moves. A game that is still being played is returned as it is, not read again from disk.
 
 | ReplayBranch |
 | :---- |
@@ -261,79 +279,86 @@ Stores an alternative continuation separately; currentEval retains the immediate
 | ReplayService |
 | :---- |
 | Attributesbranches: Map\<UUID, ReplayBranch\>; predictor: PredictionService; rules: RulesAdapter; repository: MatchRepository |
-| Operations**createBranch(game: GameSession, sourcePly: int): ReplayBranchplayAlternative(branchId: UUID, move: Move): ReviewSnapshotreturnToOriginal(gameId: UUID, ply: int): Position** |
+| Operations**createBranch(game: GameSession, sourcePly: int): ReplayBranchplayAlternative(branchId: UUID, move: Move): ReviewSnapshotreturnToOriginal(gameId: UUID, ply: int): Positionbranch(branchId: UUID): ReplayBranchloadBranch(branchId: UUID): ReplayBranch** |
 
 Restores the before-position and evaluates legal alternatives without changing the original.
 
 | MatchRepository |
 | :---- |
 | AttributesstorageRoot: Path |
-| Operations**save(game: GameSession): SaveResultload(gameId: UUID): GameSessionlist(): List\<GameSummary\>saveBranch(branch: ReplayBranch): SaveResult** |
+| Operations**storageRoot(): PathgamePath(gameId: UUID): PathbranchPath(branchId: UUID): Pathsave(game: GameSession): SaveResultload(gameId: UUID): GameSessiondelete(gameId: UUID): booleandeleteAll(): intlist(): List\<GameSummary\>saveBranch(branch: ReplayBranch): SaveResultloadBranch(branchId: UUID): ReplayBranch** |
 
-Reads and writes local match files; saving a branch never replaces its original game.
+Reads and writes local match files; saving a branch never replaces its original game. Flags are worked out again from the stored evaluations when a game is loaded, and a corrupt file raises IllegalStateException.
 
 | ReviewController |
 | :---- |
 | Attributeshistory: HistoryService; replay: ReplayService; historyView: HistoryView; reviewView: ReviewView |
-| OperationsopenHistory(): List\<GameSummary\>selectGame(gameId: UUID): ReviewSnapshottryAlternative(gameId: UUID, ply: int): ReviewSnapshotsubmitAlternative(branchId: UUID, move: Move): ReviewSnapshotreturnToOriginal(gameId: UUID, ply: int): Position |
+| OperationssetScreens(screens: Screens): voidopenHistory(): List\<GameSummary\>selectGame(gameId: UUID): ReviewSnapshottryAlternative(gameId: UUID, ply: int): ReviewSnapshotsubmitAlternative(branchId: UUID, move: Move): ReviewSnapshottrySuggested(gameId: UUID, ply: int, alternative: Move): ReviewSnapshotreturnToOriginal(gameId: UUID, ply: int): PositiondeleteGame(gameId: UUID): booleanrenameGame(gameId: UUID, title: String): StringdeleteAllGames(): int |
 
-Handles history selection and replay actions through the application services.
+Handles history selection and replay actions through the application services; trySuggested opens an alternative at the given ply and plays the suggested move in it.
 
 | ReviewPanel abstract |
 | :---- |
 | AttributesselectedPly: int |
-| Operations**selectPly(ply: int): void*render(snapshot: ReviewSnapshot): void*** |
+| Operations**selectedPly(): intselectPly(ply: int): voidselectBeforeMove(ply: int): void*render(snapshot: ReviewSnapshot): void*** |
 
 Common selection state and abstract rendering interface for the two review screens.
 
 | HistoryView extends ReviewPanel |
 | :---- |
-| AttributesflaggedOnly: boolean |
-| Operations**showHistory(game: GameSession): voidrender(snapshot: ReviewSnapshot): void** |
+| AttributesflaggedOnly: boolean; game: GameSession; guidance: GuidanceController |
+| Operations**showHistory(game: GameSession): voidrender(snapshot: ReviewSnapshot): voidselectPly(ply: int): void** |
 
-Displays saved moves, evaluations and flagged moves.
+Displays saved moves, evaluations and flagged moves. Suggested moves asks GuidanceController about the position before the selected move.
 
 | ReviewView extends ReviewPanel |
 | :---- |
-| AttributesactiveBranchId: UUID? |
-| Operations**showBranch(branch: ReplayBranch): voidrender(snapshot: ReviewSnapshot): void** |
+| AttributesactiveBranchId: UUID?; guidance: GuidanceController |
+| Operations**activeBranchId(): UUID?clearBranch(): voidshowBranch(branch: ReplayBranch): voidrender(snapshot: ReviewSnapshot): void** |
 
-Displays a branch and Return to original; rendering an original snapshot clears activeBranchId and identifies original mode.
+Displays a branch and Return to original; rendering an original snapshot clears activeBranchId and identifies original mode. Suggested moves asks GuidanceController about the current position of the branch.
 
 | HintService |
 | :---- |
-| Attributesrules: RulesAdapter; usage: HintUsageLog |
+| AttributesMIN_LIMIT: int; MAX_LIMIT: int; rules: RulesAdapter; usage: HintUsageLog; random: Random |
 | Operations**legalHints(sessionId: UUID, position: Position, limit: int): List\<Move\>** |
 
-Shows legal moves without ranking them as the best moves.
+Shows legal moves without ranking them as the best moves. A limit outside MIN_LIMIT..MAX_LIMIT (1..3) is refused, and a failed log write does not stop the hints.
 
 | HintUsageLog |
 | :---- |
-| Attributesevents: List\<HintEvent\> |
-| Operations**record(sessionId: UUID, positionId: String, count: int): void** |
+| Attributesevents: List\<HintEvent\>; csvPath: Path |
+| Operations**record(sessionId: UUID, positionId: String, count: int): voidevents(): List\<HintEvent\>csvPath(): Path** |
 
 Records each hint request for usability analysis.
 
+| HintBudget |
+| :---- |
+| AttributesHINTS_PER_PLAYER: int; used: Map\<UUID, int\[\]\> |
+| Operations**remaining(gameId: UUID, white: boolean): inttrySpend(gameId: UUID, white: boolean): booleanreset(gameId: UUID): voidwhiteToMove(position: Position): boolean** |
+
+Counts the hint requests of White and Black separately in each game: HINTS_PER_PLAYER (3) each.
+
 | GuidanceController |
 | :---- |
-| Attributeshints: HintService; recommender: RecommenderService; requestPositionId: String |
-| OperationsrequestLegalHints(sessionId: UUID, position: Position): List\<Move\>requestRecommendation(sessionId: UUID, position: Position): List\<Recommendation\> |
+| Attributeshints: HintService; recommender: RecommenderService; budget: HintBudget; requestPositionId: String |
+| OperationsrequestLegalHints(sessionId: UUID, position: Position): List\<Move\>hintsRemaining(sessionId: UUID, position: Position): intresetHints(sessionId: UUID): voidrequestRecommendation(sessionId: UUID, position: Position): List\<Recommendation\>canRecommend(): booleanrequestPositionId(): String |
 
-Handles requests for legal hints and move recommendations.
+Handles requests for legal hints and move recommendations. A side that has used its three hint requests in a game is refused with IllegalStateException; a request that finds no legal moves is logged but does not use one up.
 
 ## Shared interfaces used by these features
 
 | Shared class | Interface or data used |
 | :---- | :---- |
-| GameService | submitMove(gameId: UUID, move: Move): MoveResult |
-| GameSession | gameId: UUID; moves: List\<MoveRecord\>; positionBefore(ply: int): Position |
+| GameService | submitMove(gameId: UUID, move: Move): MoveResult; resign(gameId: UUID, side: Advantage): boolean |
+| GameSession | gameId: UUID; moves: List\<MoveRecord\>; status: GameStatus; positionBefore(ply: int): Position |
 | Position | fen: String; prefixFens: List\<String\>; positionId(): String |
 | Move | fromSquare: String; toSquare: String; promotion: PieceType? |
-| PredictionService | predict(fen: String): EvaluationResult |
-| RulesAdapter | legalMoves(position: Position): List\<Move\>apply(position: Position, move: Move): Position |
+| PredictionService | predict(fen: String): EvaluationResult; hasTrainedModel(): boolean; modelVersion(): String |
+| RulesAdapter | legalMoves(position: Position): List\<Move\>apply(position: Position, move: Move): PositionsideToMove(position: Position): Advantagestatus(position: Position): GameStatus |
 | EvaluationResult | status: EvalStatus; label: Advantage?; modelVersion: String |
 
-We use PredictionService to evaluate recorded and alternative positions. We use RulesAdapter to validate alternatives and generate legal hints. GameController calls GameService before a legal move is passed to HistoryService.
+We use PredictionService to evaluate recorded and alternative positions. We use RulesAdapter to validate alternatives and generate legal hints. GameController calls GameService before a legal move is passed to HistoryService. Without an installed forest predict returns UNAVAILABLE.
 
 ## Values returned by the interfaces
 
@@ -343,12 +368,13 @@ List\<T\> means an ordered collection. A question mark means an optional value. 
 | :---- | :---- |
 | ReviewSnapshot | position, originalGameId, selectedPly, optional branchId, moves and evaluation |
 | MoveResult | accepted, resulting position, optional evaluation, saved and optional error |
-| GameSummary | gameId, start time, number of plies and game status |
+| GameSummary | gameId, start time, optional end time, number of plies, game status, optional title and optional resigned side |
 | SaveResult | saved and optional error |
 | HintEvent | sessionId, positionId, hint count and request time |
+| Recommendation | move, resulting position and evaluation |
 | Advantage | WHITE, NEUTRAL or BLACK |
 | EvalStatus | OK, UNAVAILABLE or INVALID\_POSITION |
-| GameStatus | ACTIVE, CHECKMATE, STALEMATE or DRAW |
+| GameStatus | ACTIVE, CHECKMATE, STALEMATE, DRAW or RESIGNED |
 | PieceType | KING, QUEEN, ROOK, BISHOP, KNIGHT or PAWN |
 
 # Interaction modeling
@@ -371,13 +397,13 @@ Rectangles are Objects or Data and Ovals are Actions
 
 ![B3a Record accepted moves](images/fig_B3a_record_moves_activity.png)
 
-Evaluate the starting position first. Store each accepted move, independent before/after position snapshots and adjacent evaluations. Flag only successful WHITE→BLACK or BLACK→WHITE changes. NEUTRAL or unavailable endpoints do not set a flag. An illegal move is not recorded.
+Evaluate the starting position first. Store each accepted move, independent before/after position snapshots and adjacent evaluations. Flag only successful WHITE→BLACK or BLACK→WHITE changes. NEUTRAL or unavailable endpoints do not set a flag. An illegal move is not recorded. A move after the game has ended is rejected.
 
 #### B3b Open saved match history
 
 ![B3b Open saved match history](images/fig_B3b_open_history_activity.png)
 
-Use stored evaluations when reviewing a saved match. Opening history or selecting an existing position does not request a new prediction. No saved games shows an empty state; a failed load shows a readable error.
+Use stored evaluations when reviewing a saved match. Opening history or selecting an existing position does not request a new prediction. No saved games shows an empty state; a failed load shows a readable error. A game that is still being played is shown as it is in memory.
 
 #### B3c Replay an alternative
 
@@ -391,13 +417,13 @@ Initialize ReplayBranch.currentEval from the selected record’s beforeEval. Eac
 
 ![Figure B4 Show legal hints](images/fig_B4_legal_hints_activity.png)
 
-Return up to three legal moves without classifier ranking: three when available, two when only two exist, one when only one exists, and none when there are no legal moves. Display them as “Legal moves to try.” Requesting a hint leaves the board unchanged and records a hint-use event.
+Return up to three legal moves without classifier ranking: three when available, two when only two exist, one when only one exists, and none when there are no legal moves. Display them as “Legal moves to try.” Requesting a hint leaves the board unchanged and records a hint-use event. Each side gets three hint requests per game; a side that has used them is refused and nothing is logged. A request that finds no legal moves is logged but does not use one up.
 
 ### Figure B5: Move Recommend
 
 ![Figure B5 Move Recommend](images/fig_B5_move_recommend_activity.png)
 
-The recommender looks one move ahead by applying each legal move to a copy of the board and classifying the resulting position. Moves predicted in favor of the side to move are recommended, with NEUTRAL moves as a fallback, and a position with no legal moves returns an empty list.
+The recommender looks one move ahead by applying each legal move to a copy of the board and classifying the resulting position. Moves predicted in favor of the side to move are recommended, with NEUTRAL moves as a fallback, and a position with no legal moves returns an empty list. It is offered in the match history only: from the position before the selected move, or from the current position of an alternative line.
 
 ## Interaction Modeling Using Sequence Diagrams
 
@@ -413,37 +439,37 @@ The Developer asks Dataset for the training positions (Dataset drops and logs un
 
 ![Figure S2 Evaluate a Position](images/fig_S2_evaluate_position.png)
 
-PredictionService wraps the FEN in a PositionFen and asks RandomForest to evaluate it. Each DecisionTree sends the position to its root TreeNode, which follows its children until it reaches a leaf. The forest returns the majority label of the leaves, and PredictionService returns it as an EvaluationResult with status OK. If the FEN cannot be read the status is INVALID_POSITION, and if no prediction can be made it is UNAVAILABLE.
+PredictionService rewrites the FEN in its full six-field form, wraps it in a PositionFen and asks RandomForest to evaluate it. Each DecisionTree sends the position to its root TreeNode, which follows its children until it reaches a leaf. The forest returns the majority label of the leaves, and PredictionService returns it as an EvaluationResult with status OK. If the FEN cannot be read the status is INVALID_POSITION, and if no prediction can be made it is UNAVAILABLE.
 
 ### Figure S3a Record moves and identify swings
 
 ![Figure S3a Record moves and identify swings](images/fig_S3a_record_moves.png)
 
-GameController enters through GameService.submitMove. GameService applies the legal move and passes consecutive prediction results to HistoryService. HistoryService calls MoveRecord.create, appends the record and saves the original game. Illegal moves stop before recording; unavailable predictions remain stored without a reversal flag. A failed save is reported as unsaved.
+GameController enters through GameService.submitMove. GameService applies the legal move, predicts the new position, updates the game status from the rules and passes consecutive prediction results to HistoryService. HistoryService calls MoveRecord.create, appends the record and saves the original game. Illegal moves stop before recording; unavailable predictions remain stored without a reversal flag. GameService reads lastSave and returns it in the MoveResult, so a failed save is reported as unsaved.
 
 ### Figure S3b Open saved match history
 
 ![Figure S3b Open saved match history](images/fig_S3b_open_history.png)
 
-HistoryView displays stored moves, evaluations and flags. Its inherited selectPly operation changes the selected original position without modifying the game. Empty storage displays no saved games. A corrupt load raises IllegalStateException, which the controller presents as a readable error.
+HistoryView displays stored moves, evaluations and flags. Its inherited selectPly operation changes the selected original position without modifying the game. Empty storage displays no saved games. A corrupt load raises IllegalStateException, which the history screen presents as a readable error. A game that is already in memory is returned without reading its file (step 9 is skipped).
 
 ### Figure S3c Replay a game-changing move
 
 ![Figure S3c Replay a game-changing move](images/fig_S3c_replay_alternative.png)
 
-ReviewController first loads the game through HistoryService. ReplayService restores the selected before-position, uses currentEval as the prior evaluation, creates and appends the alternative record, and updates current/currentEval before saving. ReviewView renders the branch snapshot. Invalid replacements change nothing. Return to original uses the original game, not the branch.
+ReviewController first loads the game through HistoryService. ReplayService restores the selected before-position, uses currentEval as the prior evaluation, creates and appends the alternative record, and updates current/currentEval before saving. ReviewView renders the branch snapshot. Invalid replacements change nothing. Return to original uses the original game, not the branch: ReplayService reads it from the repository, HistoryView shows it again at the chosen ply and ReviewView clears the branch.
 
 ### Figure S3d Request legal hints
 
 ![Figure S3d Request legal hints](images/fig_S3d_legal_hints.png)
 
-HintService selects a distinct subset before logging. Its limit parameter accepts 1..3; invalid limits raise IllegalArgumentException before rule or log calls. HintUsageLog records the session, position ID, returned count and request time. A logging error still permits the hints to be displayed.
+GuidanceController first asks HintBudget how many requests the side to move has left and refuses with IllegalStateException when there are none; nothing is logged. HintService then selects a distinct subset before logging. Its limit parameter accepts 1..3; invalid limits raise IllegalArgumentException before rule or log calls. HintUsageLog records the session, position ID, returned count and request time. A logging error still permits the hints to be displayed. GuidanceController spends one request afterwards unless no hint was returned.
 
 ### Figure S4: Recommend a Move
 
 ![Figure S4 Recommend a Move](images/fig_S4_recommend_move.png)
 
-GuidanceController asks RecommenderService for suggestions, which gets the legal moves from RulesAdapter and has PredictionService classify the position after each one. \[No legal moves\] returns an empty list; \[Prediction unavailable\] skips that move.
+GuidanceController asks RecommenderService for suggestions, which gets the legal moves from RulesAdapter and has PredictionService classify the position after each one. \[No legal moves\] returns an empty list; \[Prediction unavailable\] skips that move. The match history screens make the request; a picked suggestion is played through ReviewController.trySuggested like any other alternative (Figure S3c).
 
 # Programming environment
 
@@ -459,9 +485,13 @@ GuidanceController asks RecommenderService for suggestions, which gets the legal
 
 **Raw Features:** FEN: Board position: (string) piece placement, side to move, castling rights, en passant square, move counters
 
+**Features used:** All six FEN fields, read as labels: the 64 squares as piece letters, the side to move, the four castling rights, the en passant square, and the half-move and full-move counters (72 features), plus a count of each kind of piece on the board: White and Black pawns, knights, bishops, rooks, queens and kings (12 more, 84 in all). The counts are plain counts and no piece is given a point value. The en passant square counts only if the side to move has a pawn that could capture there. The rows we checked write it that way, while the app writes it after every double pawn push, so reading both the same way keeps training and play in agreement.
+
+**Rows used:** A random sample of the file (20,000 rows by default), not all of it.
+
 **Raw Evaluation:** (string) Signed Stockfish score
 
-**Label :** (integer) White/Neutral/Black: raw score parsed, sign checked based on side to move, thresholded at 150 score for Neutrality. Checkmates (\#) parsed into correct labels. 
+**Label :** (integer) White/Neutral/Black: raw score parsed, sign checked based on side to move, thresholded at 100 score for Neutrality (the limit can be changed when training). Checkmates (\#) parsed into correct labels. 
 
 # Test cases (design)
 
@@ -469,13 +499,80 @@ GuidanceController asks RecommenderService for suggestions, which gets the legal
 
 ### 2.1 Random Forest Classes
 
+**How the forest reads a position**
+
+A `PositionFen` stores one full FEN (all six fields) and, for training rows, a label. The forest reads the FEN's own labels and also counts how many pieces of each kind are on the board. It gives no piece a point value. A position offers 84 features:
+
+| Features | What | Values |
+|---|---|---|
+| 0 to 63 | The 64 squares, a8 first, then along the rank to h8, then rank 7 and so on to h1 | The piece letter from the FEN (`P N B R Q K p n b r q k`), or `-` for an empty square |
+| 64 | Side to move | `w` or `b` |
+| 65 to 68 | Castling rights: White king side, White queen side, Black king side, Black queen side | The letter (`K Q k q`) if the right is there, otherwise `-` |
+| 69 | En passant square | A square such as `e3`, or `-`. A square counts only if the side to move has a pawn that could capture there. |
+| 70 | Half-move clock | A whole number, as written in the FEN |
+| 71 | Full-move number | A whole number, as written in the FEN |
+| 72 to 83 | Piece counts: how many White pawns, knights, bishops, rooks, queens and kings are on the board, then how many Black ones (order `P N B R Q K p n b r q k`) | A whole number, counted from the piece placement of the FEN. The starting position gives 8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1. |
+
+A split on a label feature (0 to 69) asks whether the value equals one label, for example "is there a White pawn on e4?". Each label found in the node is tried, in alphabetical order, and rows that match go left. A split on a number (70 to 83: the two move counters and the twelve piece counts) uses a threshold halfway between two neighbouring values, and values `<=` the threshold go left, for example "are there no White queens?" is a split on feature 76 at 0.5. In every case the first strictly lowest weighted Gini wins. A node looks at 9 randomly chosen features (the whole number part of the square root of 84); if none of the 9 can split its rows, more features are tried, in random order, until one can. A node becomes a leaf only if it is pure or no feature at all can split it.
+
+Why count the pieces: a split on one square can only say "there is a queen on d1", so a forest that sees nothing else needs one split for every square a queen could stand on. A piece count says "White has no queen" in one split, wherever the queen was, and that is the kind of fact that decides most positions. The counts come straight from the FEN; no piece is worth more than another to the forest.
+
+**Toy dataset (used by the Random Forest tests below)**
+
+Every toy position is a full FEN on an almost empty board: `k7/8/8/8/E/8/8/K7 w - - H N`. E is the fourth rank (`8` when e4 is empty, `4P3` for a White pawn on e4, `4p3` for a Black pawn on e4), H is the half-move clock and N is the full-move number. Only three things change from row to row: the e4 square (feature 36), the half-move clock (feature 70) and the full-move number (feature 71). The piece counts follow from the e4 square: a White pawn on e4 makes the White pawn count (feature 72) 1, a Black pawn on e4 makes the Black pawn count (feature 78) 1, and every other count is the same in every row. The other squares, the side to move (`w`), castling (`-`) and en passant (`-`) are also the same in every row, so no other feature can split a node. A split on feature 72 or 78 gives the same two groups as a split on feature 36 and the same Gini, and the lowest feature number wins a tie, so the tests below always expect feature 36. For example, R0 is `k7/8/8/8/8/8/8/K7 w - - 70 66`. The target is the class index (0 = WHITE, 1 = NEUTRAL, 2 = BLACK), and the toy set only uses 0 and 1.
+
+| Row | e4 | Half-move | Full-move | Target |
+|---|---|---|---|---|
+| R0 | `-` | 70 | 66 | 0 |
+| R1 | `P` | 110 | 73 | 0 |
+| R2 | `p` | 65 | 72 | 0 |
+| R3 | `-` | 80 | 70 | 0 |
+| R4 | `P` | 85 | 74 | 0 |
+| R5 | `p` | 55 | 68 | 0 |
+| R6 | `-` | 50 | 65 | 1 |
+| R7 | `P` | 20 | 64 | 1 |
+| R8 | `p` | 25 | 63 | 1 |
+| R9 | `-` | 40 | 67 | 1 |
+| R10 | `P` | 65 | 68 | 1 |
+| R11 | `p` | 30 | 66 | 1 |
+
 #### 2.1.1 `Dataset::bootstrap`
+
+Dataset is static, so each test starts by calling `Dataset.init(rows, seed)`.
+
+**Test 2.1.1.1**  
+ a. **Class::function for testing:** `Dataset::bootstrap`  
+ b. **Input:** `Dataset.init` with R0–R11, then one `bootstrap()` call  
+ c. **Scenario:** A normal call  
+ d. **Expected outcome:** The sample has exactly 12 rows, and every row equals one of R0–R11, including its target. No row is invented or altered.  
+ e. **Assertion method:** `assertEquals(12, sample.size())`, `assertTrue(originalRows.containsAll(sample))`
+
+**Test 2.1.1.2**  
+ a. **Class::function for testing:** `Dataset::bootstrap`  
+ b. **Input:** `Dataset.init` with R0–R11, then 1,000 `bootstrap()` calls  
+ c. **Scenario:** Sampling is with replacement, not a shuffle  
+ d. **Expected outcome:** Some samples repeat a row and some leave rows out. The mean number of distinct rows per sample is about 7.78, which is 12 × (1 − (11/12)^12), within ±0.25.  
+ e. **Assertion method:** `assertTrue(anySampleHasDuplicate)`, `assertTrue(anySampleOmitsARow)`, `assertEquals(7.78, meanDistinctRows, 0.25)`
+
+**Test 2.1.1.3**  
+ a. **Class::function for testing:** `Dataset::bootstrap`  
+ b. **Input:** `Dataset.init` with R0–R11 and seed 5, then `bootstrap()` twice (sampleA, then sampleB). Then `Dataset.init` again with seed 5 and one `bootstrap()` call (sampleC), and with seed 6 and one call (sampleD).  
+ c. **Scenario:** Reproducibility. Re-initialising with the same seed restarts the same sequence. Also, consecutive calls after one `init` must differ, so each tree sees different data.  
+ d. **Expected outcome:** sampleC is identical to sampleA, in the same order. sampleD differs from sampleA, and sampleB differs from sampleA.  
+ e. **Assertion method:** `assertEquals(sampleA, sampleC)`, `assertNotEquals(sampleA, sampleD)`, `assertNotEquals(sampleA, sampleB)`
+
+**Test 2.1.1.4**  
+ a. **Class::function for testing:** `Dataset::bootstrap`  
+ b. **Input:** `Dataset.init` with an empty list, then `Dataset.init` with only R7  
+ c. **Scenario:** Edge cases: no rows, and a single row  
+ d. **Expected outcome:** With the empty list `bootstrap()` raises an error. With only R7 it returns a sample of exactly \[R7\].  
+ e. **Assertion method:** `assertThrows(IllegalArgumentException)`, `assertEquals(List.of(R7), sample)`
 
 #### 2.1.2 `RandomForest::growTree`
 
 **Test 2.1.2.1**  
  a. **Class::function for testing:** `RandomForest::growTree`  
- b. **Input:** A 100-row dataset where feature 0 cleanly separates two classes  
+ b. **Input:** A 100-row dataset where only the side to move differs: 50 rows with White to move (class 0) and 50 with Black to move (class 2)  
  c. **Scenario:** A normal call on separable data  
  d. **Expected outcome:** The forest’s tree count increases by exactly 1, and the new tree has a non-null root  
  e. **Assertion method:** `assertEquals(before + 1, forest.treeCount())`, `assertNotNull(tree.getRoot())`
@@ -494,16 +591,16 @@ GuidanceController asks RecommenderService for suggestions, which gets the legal
  d. **Expected outcome:** An error is raised and the forest’s tree list is unchanged  
  e. **Assertion method:** `assertThrows(IllegalArgumentException)`, `assertEquals(0, forest.treeCount())`
 
-#### 2.1.1 `Dataset::voting?`
-#### 2.1.1 `Dataset::predict`
-#### 2.1.3 `DecisionTree::branch`
+#### 2.1.3 `DecisionTree::splitNode`
+
+In these tests the tree is grown with all 84 features offered at every node, unless a test says otherwise.
 
 **Test 2.1.3.1**  
  a. **Class::function for testing:** `DecisionTree::splitNode`  
- b. **Input:** A root node holding 10 rows. Feature 0 runs 1 to 10, rows 1–5 are class 0 and rows 6–10 are class 2\.  
- c. **Scenario:** A perfectly separable node where both halves meet the minimum leaf size of 5  
- d. **Expected outcome:** The node splits on feature 0 at a threshold between 5 and 6\. The left child holds 5 class-0 rows, the right child holds 5 class-2 rows, and both are leaves.  
- e. **Assertion method:** `assertEquals(0, node.getFeatureIndex())`, `assertTrue(node.getThreshold() > 5 && node.getThreshold() < 6)`, `assertTrue(left.isLeaf() && right.isLeaf())`
+ b. **Input:** A root node holding 10 rows that differ only in the side to move: 5 with White to move (class 0) and 5 with Black to move (class 2)  
+ c. **Scenario:** A perfectly separable node  
+ d. **Expected outcome:** The node splits on feature 64 (side to move) with the label `b`. Both labels separate the classes perfectly (Gini 0), and labels are tried in alphabetical order, so `b` is used. The left child holds the 5 Black-to-move rows (class 2) and the right child holds the 5 White-to-move rows (class 0). Both are leaves.  
+ e. **Assertion method:** `assertEquals(64, node.getFeatureIndex())`, `assertEquals("b", node.getCategory())`, `assertTrue(left.isLeaf() && right.isLeaf())`, `assertEquals(5, left.getSampleCount())`, `assertArrayEquals(new double[]{0,0,1}, left.getDistribution(), 1e-9)`, `assertArrayEquals(new double[]{1,0,0}, right.getDistribution(), 1e-9)`
 
 **Test 2.1.3.2**  
  a. **Class::function for testing:** `DecisionTree::splitNode`  
@@ -514,56 +611,204 @@ GuidanceController asks RecommenderService for suggestions, which gets the legal
 
 **Test 2.1.3.3**  
  a. **Class::function for testing:** `DecisionTree::splitNode`  
- b. **Input:** A node holding 8 mixed-label rows  
- c. **Scenario:** Fewer than 2 × 5 rows, so no split can leave 5 rows on each side  
- d. **Expected outcome:** The node becomes a leaf with the class counts of all 8 rows  
- e. **Assertion method:** `assertTrue(node.isLeaf())`, `assertEquals(8, node.getSampleCount())`
+ b. **Input:** A node holding 8 rows that are all the same position (the starting position's full FEN), 4 with label 0 and 4 with label 1  
+ c. **Scenario:** No feature has two different values, so no split is possible  
+ d. **Expected outcome:** The node stays a leaf holding all 8 rows, with distribution \[0.5, 0.5, 0\]  
+ e. **Assertion method:** `assertTrue(node.isLeaf())`, `assertEquals(8, node.getSampleCount())`, `assertArrayEquals(new double[]{0.5,0.5,0}, node.getDistribution(), 1e-9)`
 
 **Test 2.1.3.4**  
  a. **Class::function for testing:** `DecisionTree::splitNode`  
- b. **Input:** A node holding 12 rows. The best-scoring split would put only 3 rows on one side.  
- c. **Scenario:** The best split violates the minimum leaf size  
- d. **Expected outcome:** That split is rejected. Every child that exists has at least 5 rows, or the node becomes a leaf.  
- e. **Assertion method:** `assertTrue(node.isLeaf() || (left.getSampleCount() >= 5 && right.getSampleCount() >= 5))`
+ b. **Input:** A node holding 12 rows that differ only in the full-move number, which runs 1 to 12. Rows 1–3 are class 0 and rows 4–12 are class 1.  
+ c. **Scenario:** A counter split, where the best split puts only 3 rows on one side  
+ d. **Expected outcome:** The node splits on feature 71 (full-move number) at a threshold between 3 and 4. The left child is a leaf with 3 class-0 rows and the right child is a leaf with 9 class-1 rows.  
+ e. **Assertion method:** `assertEquals(71, node.getFeatureIndex())`, `assertTrue(node.getThreshold() > 3 && node.getThreshold() < 4)`, `assertTrue(left.isLeaf() && right.isLeaf())`, `assertEquals(3, left.getSampleCount())`, `assertEquals(9, right.getSampleCount())`
+
+**Test 2.1.3.5**  
+ a. **Class::function for testing:** `DecisionTree::splitNode`  
+ b. **Input:** A root node holding R0–R11, all features offered  
+ c. **Scenario:** Normal growth, where the half-move clock is the best split (weighted Gini 0.143, against 0.250 for the next best, a full-move split) and the 7-row right side must keep splitting, this time on a label  
+ d. **Expected outcome:** The root splits on feature 70 (half-move clock) at a threshold between 50 and 55. The left child is a leaf holding R6, R7, R8, R9 and R11, with distribution \[0, 1, 0\]. The right child holds R0–R5 and R10 (7 rows, distribution \[6/7, 1/7, 0\]) and is not a leaf. It splits on feature 36 (the e4 square) with the label `P`. The rows with a White pawn on e4 (R1, R4 and R10) go left and are split once more by half-move clock, which separates R10 from R1 and R4. R0, R2, R3 and R5 go right as a pure leaf. Every leaf is pure, and the leaf row counts add up to 12.  
+ e. **Assertion method:** `assertEquals(70, root.getFeatureIndex())`, `assertTrue(root.getThreshold() > 50 && root.getThreshold() < 55)`, `assertTrue(left.isLeaf())`, `assertEquals(Set.of(R6,R7,R8,R9,R11), Set.copyOf(left.getRows()))`, `assertArrayEquals(new double[]{0,1,0}, left.getDistribution(), 1e-9)`, `assertFalse(right.isLeaf())`, `assertEquals(7, right.getSampleCount())`, `assertArrayEquals(new double[]{6.0/7, 1.0/7, 0}, right.getDistribution(), 1e-9)`, `assertEquals(36, right.getFeatureIndex())`, `assertEquals("P", right.getCategory())`, `assertEquals(Set.of(R0,R2,R3,R5), Set.copyOf(right.getRight().getRows()))`, `assertTrue(allLeavesPure(tree))`, `assertEquals(12, sumOfLeafSampleCounts(tree))`
+
+**Test 2.1.3.6**  
+ a. **Class::function for testing:** `DecisionTree::splitNode`  
+ b. **Input:** A root node holding R0–R11, with the e4 square and the half-move clock made the same in every row so that only the full-move number differs  
+ c. **Scenario:** Several thresholds exist, and the best must win. Splitting at ≤ 69 (8 and 4 rows, Gini 0.250) beats ≤ 67.5 (6 and 6 rows, Gini 0.278). Rows with the same full-move number but different targets (R0 and R11 at 66, R5 and R10 at 68) cannot be told apart.  
+ d. **Expected outcome:** The root splits at a threshold between 68 and 70. The right child is a leaf holding R1–R4, with distribution \[1, 0, 0\]. The left child holds the other 8 rows, with distribution \[0.25, 0.75, 0\]. Growth continues until only two impure leaves remain, one holding R0 and R11 and one holding R5 and R10, each with distribution \[0.5, 0.5, 0\]. Every other leaf is pure.  
+ e. **Assertion method:** `assertTrue(root.getThreshold() > 68 && root.getThreshold() < 70)`, `assertTrue(right.isLeaf())`, `assertEquals(Set.of(R1,R2,R3,R4), Set.copyOf(right.getRows()))`, `assertEquals(8, left.getSampleCount())`, `assertArrayEquals(new double[]{0.25, 0.75, 0}, left.getDistribution(), 1e-9)`, `assertEquals(Set.of(Set.of(R0,R11), Set.of(R5,R10)), impureLeafRowSets(tree))`
+
+**Test 2.1.3.7**  
+ a. **Class::function for testing:** `DecisionTree::evaluate` (on the tree grown in Test 2.1.3.5)  
+ b. **Input:** Each of R0–R11 passed in as a sample  
+ c. **Scenario:** End-to-end check that the grown tree classifies its own training rows  
+ d. **Expected outcome:** All 12 rows are correct, including R10 (White pawn on e4, half-move 65, full-move 68, target 1), because the tree keeps splitting until every leaf is pure  
+ e. **Assertion method:** `assertEquals(12, correctCount)`, `assertTrue(misclassifiedRowIndices.isEmpty())`
+
+**Test 2.1.3.8**  
+ a. **Class::function for testing:** `DecisionTree::splitNode`  
+ b. **Input:** (1) A root node holding 10 rows that differ only in the side to move: 5 with White to move (class 0) and 5 with Black to move (class 2). The tree looks at 1 feature per node, and the test is repeated with 50 different random seeds. (2) A root node holding 8 rows that are all the same position, 4 with label 0 and 4 with label 1, with 1 feature per node.  
+ c. **Scenario:** The features drawn at random cannot split the node. In (1), 83 of the 84 possible draws are a feature with the same value in every row, and only feature 64 (side to move) can split the rows. In (2) no feature can split them.  
+ d. **Expected outcome:** (1) For every seed, the root splits on feature 64 and both children are pure leaves, so the tree has 3 nodes. More features were tried because the one drawn could not split the rows. (2) The node stays a leaf holding all 8 rows, with distribution \[0.5, 0.5, 0\].  
+ e. **Assertion method:** (1) `assertFalse(root.isLeaf())`, `assertEquals(64, root.getFeatureIndex())`, `assertTrue(left.isLeaf() && right.isLeaf())`, `assertEquals(3, tree.nodeCount())` for each seed. (2) `assertTrue(root.isLeaf())`, `assertEquals(8, root.getSampleCount())`, `assertArrayEquals(new double[]{0.5,0.5,0}, root.getDistribution(), 1e-9)`
+
+**Test 2.1.3.9**  
+ a. **Class::function for testing:** `DecisionTree::splitNode`  
+ b. **Input:** A root node holding 12 rows: 6 with a White queen on six different squares (class 0) and 6 identical rows with only the two kings (class 1). Feature 76 (the number of White queens) is offered with all the others.  
+ c. **Scenario:** The classes differ only in a piece count. The queen is never on the same square twice, so no single square separates them, but the count does.  
+ d. **Expected outcome:** The root splits on feature 76 at a threshold between 0 and 1. Both children are pure leaves, so the tree has 3 nodes. A position with a White queen on a square that was not in the rows is evaluated as class 0 (WHITE), and the kings-only position as class 1 (NEUTRAL).  
+ e. **Assertion method:** `assertEquals(76, root.getFeatureIndex())`, `assertTrue(root.isNumeric())`, `assertTrue(root.getThreshold() > 0 && root.getThreshold() < 1)`, `assertTrue(left.isLeaf() && right.isLeaf())`, `assertEquals(3, tree.nodeCount())`, `assertEquals(Advantage.WHITE, tree.evaluate(queenOnD4))`, `assertEquals(Advantage.NEUTRAL, tree.evaluate(kingsOnly))`
 
 #### 2.1.4 `TreeNode::traverse`
 
-All of these use a hand-built tree, so they don’t depend on training. The root splits on feature 0 at threshold 2.5. Its left child is leaf A. Its right child splits on feature 1 at threshold 0.5, with left leaf B and right leaf C.
+All of these use a hand-built tree, so they don’t depend on training. The root splits on feature 64 (side to move): a position with Black to move (`b`) goes left to leaf A. Any other position goes right, to a split on feature 71 (full-move number) at threshold 10, with left leaf B and right leaf C.
 
 **Test 2.1.4.1**  
  a. **Class::function for testing:** `TreeNode::traverse`  
- b. **Input:** A single leaf node, and the sample \[9.0, 9.0\]  
+ b. **Input:** A single leaf node, and the position `k7/8/8/8/8/8/8/K7 w - - 0 1`  
  c. **Scenario:** Traversal starts at a leaf  
  d. **Expected outcome:** The leaf returns itself  
- e. **Assertion method:** `assertSame(leaf, leaf.traverse(sample))`
+ e. **Assertion method:** `assertSame(leaf, leaf.traverse(position))`
 
 **Test 2.1.4.2**  
  a. **Class::function for testing:** `TreeNode::traverse`  
- b. **Input:** The sample \[1.0, 0.0\], called on the root  
- c. **Scenario:** Feature 0 is below the threshold  
+ b. **Input:** The position `k7/8/8/8/8/8/8/K7 b - - 0 50`, called on the root  
+ c. **Scenario:** Black is to move, so the label matches and the position goes left whatever the full-move number is  
  d. **Expected outcome:** Returns leaf A  
- e. **Assertion method:** `assertSame(leafA, root.traverse(sample))`
+ e. **Assertion method:** `assertSame(leafA, root.traverse(position))`
 
 **Test 2.1.4.3**  
  a. **Class::function for testing:** `TreeNode::traverse`  
- b. **Input:** The sample \[2.5, 0.0\], called on the root  
- c. **Scenario:** Feature 0 equals the threshold exactly  
- d. **Expected outcome:** Goes left under `<=` and returns leaf A  
- e. **Assertion method:** `assertSame(leafA, root.traverse(sample))`
+ b. **Input:** The position `k7/8/8/8/8/8/8/K7 w - - 0 10`, called on the root  
+ c. **Scenario:** White is to move, so it goes right at the root, and the full-move number equals the threshold exactly  
+ d. **Expected outcome:** Goes left under `<=` and returns leaf B  
+ e. **Assertion method:** `assertSame(leafB, root.traverse(position))`
 
 **Test 2.1.4.4**  
  a. **Class::function for testing:** `TreeNode::traverse`  
- b. **Input:** The sample \[3.0, 0.9\], called on the root  
+ b. **Input:** The position `k7/8/8/8/8/8/8/K7 w - - 0 11`, called on the root  
  c. **Scenario:** Goes right at the root, then right at the second split  
  d. **Expected outcome:** Returns leaf C  
- e. **Assertion method:** `assertSame(leafC, root.traverse(sample))`
+ e. **Assertion method:** `assertSame(leafC, root.traverse(position))`
 
 **Test 2.1.4.5**  
  a. **Class::function for testing:** `TreeNode::traverse`  
- b. **Input:** A null sample, then a sample of length 1  
- c. **Scenario:** Invalid input: null, or fewer features than the tree expects  
+ b. **Input:** A null position, then an attempt to build a split on feature 84  
+ c. **Scenario:** Invalid input: no position, or a split on a feature that does not exist (a position has features 0 to 83)  
  d. **Expected outcome:** An error is raised in both cases  
  e. **Assertion method:** `assertThrows(IllegalArgumentException)`
+
+#### 2.1.5 `RandomForest::evaluate` (voting)
+
+These tests use hand-built trees, so they do not depend on training.
+
+- **T1:** half-move clock ≤ 52 gives class 1, otherwise class 0
+- **T2:** full-move number ≤ 67 gives class 1, otherwise class 0
+- **T3:** full-move number ≤ 66 gives class 1, otherwise class 0
+- **F3:** the forest \[T1, T2, T3\]
+
+**Test 2.1.5.1**  
+ a. **Class::function for testing:** `RandomForest::evaluate`  
+ b. **Input:** F3 and the sample R7 (half-move 20, full-move 64)  
+ c. **Scenario:** All trees agree  
+ d. **Expected outcome:** Votes are 1, 1, 1, so the result is NEUTRAL  
+ e. **Assertion method:** `assertEquals(Advantage.NEUTRAL, f3.evaluate(r7))`
+
+**Test 2.1.5.2**  
+ a. **Class::function for testing:** `RandomForest::evaluate`  
+ b. **Input:** F3 and the sample R0 (half-move 70, full-move 66), whose target is 0  
+ c. **Scenario:** A 2–1 split where the majority outvotes the one tree that is correct  
+ d. **Expected outcome:** T1 votes 0 and T2 and T3 vote 1, so the forest returns NEUTRAL. It follows the vote, not any single tree and not the target.  
+ e. **Assertion method:** `assertEquals(Advantage.WHITE, t1.evaluate(r0))`, `assertEquals(Advantage.NEUTRAL, f3.evaluate(r0))`
+
+**Test 2.1.5.3**  
+ a. **Class::function for testing:** `RandomForest::evaluate`  
+ b. **Input:** A two-tree forest \[T1, T2\] and the sample R0, evaluated 100 times  
+ c. **Scenario:** An even number of trees gives a 1–1 tie (T1 votes 0, T2 votes 1)  
+ d. **Expected outcome:** The tie goes to the lowest class index, so the result is WHITE every time, with no random tie-break  
+ e. **Assertion method:** `assertEquals(Advantage.WHITE, forest.evaluate(r0))` repeated 100 times
+
+**Test 2.1.5.4**  
+ a. **Class::function for testing:** `RandomForest::evaluate`  
+ b. **Input:** Seven fixed single-leaf trees that return WHITE, WHITE, NEUTRAL, NEUTRAL, BLACK, BLACK, BLACK, and any sample  
+ c. **Scenario:** Three classes, where the winner has a plurality but not a majority. The toy data has no third class, so stub trees are used.  
+ d. **Expected outcome:** BLACK wins with 3 of 7 votes  
+ e. **Assertion method:** `assertEquals(Advantage.BLACK, forest.evaluate(anySample))`
+
+#### 2.1.6 `DecisionTree::evaluate`
+
+These tests use a hand-built tree, so they do not depend on training. Tree P is hand-built: the root splits on the half-move clock at 52, the left leaf has distribution \[0, 1, 0\] and the right leaf has distribution \[6/7, 1/7, 0\]. The right leaf is mixed, which happens in a grown tree when rows with identical features have different targets.
+
+**Test 2.1.6.1**  
+ a. **Class::function for testing:** `DecisionTree::evaluate`  
+ b. **Input:** Tree P and the sample R7 (half-move 20)  
+ c. **Scenario:** The sample's half-move clock is below the threshold, so it goes to the left leaf  
+ d. **Expected outcome:** Returns NEUTRAL, the left leaf's only class  
+ e. **Assertion method:** `assertEquals(Advantage.NEUTRAL, treeP.evaluate(r7))`
+
+**Test 2.1.6.2**  
+ a. **Class::function for testing:** `DecisionTree::evaluate`  
+ b. **Input:** Tree P and the samples R1 (half-move 110) and R10 (half-move 65), whose target is 1  
+ c. **Scenario:** The sample reaches the mixed right leaf, which holds six class-0 rows and one class-1 row  
+ d. **Expected outcome:** Both return WHITE, the leaf's majority class. R10 is wrong against its own target, which is expected, because the tree uses the leaf's majority and not the sample's target.  
+ e. **Assertion method:** `assertEquals(Advantage.WHITE, treeP.evaluate(r1))`, `assertEquals(Advantage.WHITE, treeP.evaluate(r10))`
+
+**Test 2.1.6.3**  
+ a. **Class::function for testing:** `DecisionTree::evaluate`  
+ b. **Input:** Tree P and two positions that differ only in the half-move clock: 52, then 53  
+ c. **Scenario:** The half-move clock equals the threshold exactly, then sits just above it  
+ d. **Expected outcome:** 52 goes left under `<=` and returns NEUTRAL. 53 goes right and returns WHITE.  
+ e. **Assertion method:** `assertEquals(Advantage.NEUTRAL, treeP.evaluate(onThreshold))`, `assertEquals(Advantage.WHITE, treeP.evaluate(aboveThreshold))`
+
+**Test 2.1.6.4**  
+ a. **Class::function for testing:** `DecisionTree::evaluate`  
+ b. **Input:** A tree that has not been grown (no root) with any sample, then Tree P with a null sample  
+ c. **Scenario:** Invalid use: an untrained tree, or a missing sample  
+ d. **Expected outcome:** An error is raised in both cases  
+ e. **Assertion method:** `assertThrows(IllegalStateException)`, `assertThrows(IllegalArgumentException)`
+
+#### 2.1.7 `PositionFen::fromFen`
+
+**Test 2.1.7.1**  
+ a. **Class::function for testing:** `PositionFen::fromFen`  
+ b. **Input:** The starting position `rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1` with label 1  
+ c. **Scenario:** A normal full FEN, read field by field  
+ d. **Expected outcome:** The FEN is kept exactly as given and the label is 1. The squares are piece letters: feature 0 (a8) is `r`, feature 4 (e8) is `k`, feature 36 (e4) is `-`, feature 56 (a1) is `R` and feature 60 (e1) is `K`. The side to move (64) is `w`, the four castling features (65 to 68) are `K`, `Q`, `k`, `q`, and the en passant feature (69) is `-`. The half-move clock (70) is 0 and the full-move number (71) is 1.  
+ e. **Assertion method:** `assertEquals(fen, position.getFen())`, `assertEquals(1, position.getLabel())`, `assertEquals("r", position.category(0))`, `assertEquals("k", position.category(4))`, `assertEquals("-", position.category(36))`, `assertEquals("R", position.category(56))`, `assertEquals("K", position.category(60))`, `assertEquals("w", position.category(64))`, `assertEquals("K", position.category(65))`, `assertEquals("Q", position.category(66))`, `assertEquals("k", position.category(67))`, `assertEquals("q", position.category(68))`, `assertEquals("-", position.category(69))`, `assertEquals(0, position.number(70))`, `assertEquals(1, position.number(71))`
+
+**Test 2.1.7.2**  
+ a. **Class::function for testing:** `PositionFen::fromFen`  
+ b. **Input:** The starting position with only 4 fields (`... w KQkq -`), with 5 fields (`... w KQkq - 0`), with 7 fields (`... w KQkq - 0 1 x`), and a null FEN  
+ c. **Scenario:** The FEN is not a full six-field FEN. The app completes a four-field FEN before it reaches the forest, so the forest never has to guess missing fields.  
+ d. **Expected outcome:** An error is raised in all four cases  
+ e. **Assertion method:** `assertThrows(IllegalArgumentException)` for each
+
+**Test 2.1.7.3**  
+ a. **Class::function for testing:** `PositionFen::fromFen`  
+ b. **Input:** The starting position with one field broken at a time: side to move `x`; castling `KX`; en passant `e4`; only 7 ranks; a rank of 9 squares (`9`); half-move clock `-1`; full-move number `x`  
+ c. **Scenario:** Six fields are present, but one is malformed  
+ d. **Expected outcome:** An error is raised in all seven cases  
+ e. **Assertion method:** `assertThrows(IllegalArgumentException)` for each
+
+**Test 2.1.7.4**  
+ a. **Class::function for testing:** `PositionFen::fromFen`  
+ b. **Input:** (a) `rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1`; (b) `rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 3` (a Black pawn on d4); (c) `rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3` (a White pawn on e5); (d) the position in (b) with `-` as the en passant field  
+ c. **Scenario:** The en passant square counts only when the side to move has a pawn that could capture there. The app writes the square after every double pawn push, as in (a), where no capture is possible.  
+ d. **Expected outcome:** The en passant feature (69) is `-` for (a), `e3` for (b), `d6` for (c) and `-` for (d). In (a) the stored FEN still contains `e3`, unchanged.  
+ e. **Assertion method:** `assertEquals("-", a.category(69))`, `assertEquals("e3", b.category(69))`, `assertEquals("d6", c.category(69))`, `assertEquals("-", d.category(69))`, `assertEquals(fenA, a.getFen())`
+
+**Test 2.1.7.5**  
+ a. **Class::function for testing:** `PositionFen::fromFen`  
+ b. **Input:** The starting position `rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1`  
+ c. **Scenario:** The piece counts of a normal position, and which features are numbers  
+ d. **Expected outcome:** A position has 84 features. The twelve piece counts (features 72 to 83, in the order P N B R Q K p n b r q k) are 8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1. The half-move clock (70) is 0 and the full-move number (71) is 1. Features 0 to 69 are labels, and features 70 to 83 are numbers.  
+ e. **Assertion method:** `assertEquals(84, PositionFen.FEATURES)`, `assertArrayEquals(new int[]{8,2,2,2,1,1,8,2,2,2,1,1}, counts)`, `assertEquals(0, position.number(70))`, `assertEquals(1, position.number(71))`, `assertFalse(PositionFen.isNumeric(f))` for f from 0 to 69 and `assertTrue(PositionFen.isNumeric(f))` for f from 70 to 83
+
+**Test 2.1.7.6**  
+ a. **Class::function for testing:** `PositionFen::fromFen`  
+ b. **Input:** (a) the starting position without the White queen (`... PPPPPPPP/RNB1KBNR w KQkq - 0 1`); (b) `7k/P7/8/8/3q4/8/8/7K w - - 0 1`; (c) `k7/8/8/4q3/8/8/6P1/K7 b - - 12 40`; (d) `k7/8/8/8/8/8/8/K7 w - - 0 1`. The letters `P`, `K`, `p`, `k` and `x`, and `-`, are also looked up.  
+ c. **Scenario:** The counts follow the pieces that are on the board, wherever they stand, and nothing else  
+ d. **Expected outcome:** (a) counts 8, 2, 2, 2, 0, 1, 8, 2, 2, 2, 1, 1: only the White queen count changed. (b) and (c) are the same pieces on other squares and with another side to move and clocks, and both give 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1. (d) has one king each and every other count is 0. The letters `P`, `K`, `p` and `k` map to features 72, 77, 78 and 83; `x` and `-` map to -1.  
+ e. **Assertion method:** `assertArrayEquals(expectedCounts, counts)` for each position, `assertEquals(72, PositionFen.countFeature('P'))`, `assertEquals(77, PositionFen.countFeature('K'))`, `assertEquals(78, PositionFen.countFeature('p'))`, `assertEquals(83, PositionFen.countFeature('k'))`, `assertEquals(-1, PositionFen.countFeature('x'))`, `assertEquals(-1, PositionFen.countFeature('-'))`
 
 ### 2.2 Match history replay and legal hints
 
@@ -627,6 +872,30 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
 
  e. **Assertion method:** `assertEquals` on ordered ply lists and normalized saved records (ply, move, before/after FEN and evaluations). Compare G2 with its independent before-copy.
 
+**Test 2.2.2.2**
+
+ a. **Class::function for testing:** `HistoryService::loadHistory`
+
+ b. **Input:** Real HistoryService and a repository double. G1 is registered and its first move is recorded.
+
+ c. **Scenario:** Unit test. Open G1 through loadHistory while it is still being played, then record the second move.
+
+ d. **Expected outcome:** loadHistory returns the running G1 itself, not a copy read from the repository. Ply 2 lands in it, so the game and the last save both hold two records.
+
+ e. **Assertion method:** `assertSame` on the returned session; `assertEquals` on the ply counts of the running game, `session(G1)` and the last saved copy.
+
+**Test 2.2.2.3**
+
+ a. **Class::function for testing:** `HistoryService::recordAccepted`
+
+ b. **Input:** Real HistoryService and a repository double whose save always fails with “disk full”. G1 is registered empty; record e2e4 (P0/P1, WHITE/BLACK).
+
+ c. **Scenario:** Unit test of a failed save.
+
+ d. **Expected outcome:** The move stays recorded, so G1 has one record. `lastSave` reports saved=false with the error “disk full”.
+
+ e. **Assertion method:** `assertFalse` on `lastSave().saved()`; `assertEquals` on the error text and the ply count.
+
 #### 2.2.3 `ReplayService`
 
 **Test 2.2.3.1**
@@ -653,6 +922,18 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
 
  e. **Assertion method:** `assertEquals` on all record states, predictor FEN arguments \[A1.fen,A2.fen,A3.fen\] and saved branch snapshots with 1,2,3 records. Compare original positions/prefix lists with before-copies.
 
+**Test 2.2.3.3**
+
+ a. **Class::function for testing:** `ReplayService::createBranch`, `returnToOriginal` and `playAlternative`
+
+ b. **Input:** Real ReplayService, G1 in a repository double, and a rules double that only knows B1’s moves. Call createBranch at plies 0 and 4 and returnToOriginal at ply 4; then create the source-ply-1 branch and play e2e5.
+
+ c. **Scenario:** Unit test of invalid selections and an illegal replacement.
+
+ d. **Expected outcome:** Every call throws IllegalArgumentException. The branch still has no moves, nothing is saved for it, and it is still found by its id.
+
+ e. **Assertion method:** `assertThrows(IllegalArgumentException)`; `assertEquals` on the move count and the saved branch count; `assertSame` on the branch lookup.
+
 #### 2.2.4 `MatchRepository`
 
 **Test 2.2.4.1**
@@ -666,6 +947,30 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
  d. **Expected outcome:** Originals and B1 retain exact moves, flags, evaluations/statuses/model versions, full FENs and ordered prefixFens. B1 retains parentGameId=G1 and sourcePly=1. Original files are unchanged.
 
  e. **Assertion method:** `assertEquals` on normalized reloaded/decoded records and branch linkage; `assertArrayEquals` on original bytes before/after saving B1. Verify distinct original/branch file paths.
+
+**Test 2.2.4.2**
+
+ a. **Class::function for testing:** `MatchRepository::load`
+
+ b. **Input:** Real MatchRepository, a temporary directory and G1. Save G1, then edit its file so that the flag of ply 2 (BLACK to BLACK) is true.
+
+ c. **Scenario:** Component test. Load G1 from the edited file.
+
+ d. **Expected outcome:** The flags are [true,false,true]: they are worked out from the stored evaluations, not read from the file.
+
+ e. **Assertion method:** `assertEquals` on the ordered flags.
+
+**Test 2.2.4.3**
+
+ a. **Class::function for testing:** `MatchRepository::list` and `load`
+
+ b. **Input:** Real MatchRepository and a temporary directory. Save G1 and G2 and add a file containing invalid JSON; separately, load G1 with no file, and with a G1 file that holds only the format field.
+
+ c. **Scenario:** Component test of unreadable and missing files.
+
+ d. **Expected outcome:** `list` returns the two real games (1 and 3 plies) and skips the broken file. Loading a missing game throws IllegalArgumentException; loading the incomplete file throws IllegalStateException saying the game is corrupt.
+
+ e. **Assertion method:** `assertEquals` on the ply counts of the summaries; `assertThrows` for both exceptions and `assertTrue` on the “corrupt” message.
 
 #### 2.2.5 `HintService`
 
@@ -681,6 +986,78 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
 
  e. **Assertion method:** `assertEquals` for sizes, exact L2/L3 sets, one event per request, session/position IDs and counts; `assertTrue` for L4 membership and uniqueness of (fromSquare,toSquare,promotion). Compare positions before/after. Any correctly sized L4 subset/order is valid.
 
+**Test 2.2.5.2**
+
+ a. **Class::function for testing:** `HintService::legalHints`
+
+ b. **Input:** Real HintService with a seeded Random. (1) A rules double returning L3 at H, a fresh log, limits 0 and 4. (2) Limit 3 with a log whose `record` always throws.
+
+ c. **Scenario:** Unit test of limit validation and of a logging failure.
+
+ d. **Expected outcome:** (1) Both limits throw IllegalArgumentException; the log has no event and the rules double was never called. (2) Three hints are still returned.
+
+ e. **Assertion method:** `assertThrows(IllegalArgumentException)`; `assertEquals` on the event count, the rules call count and the number of hints.
+
+#### 2.2.6 `HintBudget`
+
+**Test 2.2.6.1**
+
+ a. **Class::function for testing:** `HintBudget::remaining`, `trySpend`, `reset` and `whiteToMove`
+
+ b. **Input:** Real HintBudget and games G1/G2. In G1 White spends four times and Black once; after both sides have spent three, `reset(G1)`. `whiteToMove` is read at P0, P1, A1 and Z.
+
+ c. **Scenario:** Unit test of the three-requests-per-player rule.
+
+ d. **Expected outcome:** White’s four `trySpend` results are [true,true,true,false] and `remaining` goes 2,1,0,0. Black starts with three and has two after spending; G2 has three for both sides. After `reset(G1)` both sides have three again. `whiteToMove` is true at P0 and false at P1, A1 and Z.
+
+ e. **Assertion method:** `assertTrue`/`assertFalse` on the spend results and sides; `assertEquals` on every remaining count.
+
+### 2.3 Classifier plug-in
+
+The trained forest is a model file made by the Trainer. These tests show that PredictionService works without it, picks it up when it is there, and that no layer except the application depends on the ml package.
+
+#### 2.3.1 `PredictionService::predict`
+
+**Test 2.3.1**
+
+ a. **Class::function for testing:** `PredictionService::predict`, `install`, `uninstall` and `clearCache`
+
+ b. **Input:** Real PredictionService and test classifiers that count their calls. Cases: nothing installed; unreadable FENs (null, blank, text, a missing rank, a short rank, a missing king); a classifier that throws, then returns null, then answers BLACK; a classifier that answers WHITE.
+
+ c. **Scenario:** Unit test. Predict P0 with nothing installed and each unreadable FEN; predict P1 three times with the failing classifier; predict P0 three times (the last padded with spaces), call `clearCache`, predict again, install another classifier, then uninstall it.
+
+ d. **Expected outcome:** Nothing installed gives UNAVAILABLE with no label and version no-model. Each unreadable FEN gives INVALID_POSITION and the classifier is never called. The two failed answers are UNAVAILABLE and are not remembered, so the third is BLACK. The same position is classified once, again after `clearCache`, and a new classifier is not answered from the old cache; after `uninstall` the status is UNAVAILABLE.
+
+ e. **Assertion method:** `assertEquals` on statuses, labels, versions and call counts; `assertNull` on the label; `assertFalse` on `hasTrainedModel`.
+
+#### 2.3.2 `PredictionService::withInstalledModel`
+
+**Test 2.3.2**
+
+ a. **Class::function for testing:** `PredictionService::withInstalledModel`
+
+ b. **Input:** Real PredictionService, with the model file set to (1) a file saved from a small forest trained on P0 (class WHITE) and H (class BLACK), (2) a file that does not exist, (3) a text file that is not a forest, (4) the file from (1) cut off at half its length, (5) a file saved from a forest trained on 18 rows with a White queen on six different squares (class WHITE) and 18 rows with only the two kings (class NEUTRAL).
+
+ c. **Scenario:** Component test of how the one trained forest is picked up.
+
+ d. **Expected outcome:** (1) installs the forest: version rf-v1, and P0 is predicted WHITE and H is predicted BLACK, both with that version. (2), (3) and (4) leave the service without a model: the version is no-model and predictions are UNAVAILABLE. (5) installs the forest, and a White queen on a square that was never in the training rows (`k7/8/8/8/3Q4/8/8/K7 w - - 0 1`) is predicted WHITE while the kings-only position is predicted NEUTRAL: the trees split on the queen count, and that survives saving and loading.
+
+ e. **Assertion method:** `assertTrue`/`assertFalse` on `hasTrainedModel`; `assertEquals` on versions, labels and statuses.
+
+#### 2.3.3 Package dependencies
+
+**Test 2.3.3**
+
+ a. **Class::function for testing:** Imports in all packages (`LayeringTest`)
+
+ b. **Input:** The project’s source files.
+
+ c. **Scenario:** Architecture test. Look for imports of the ml package in data, model, ui and the main class; for imports that point up the layers (model to application, data or ui; data to application or ui; application to ui); and for imports from ml to anything except model.
+
+ d. **Expected outcome:** Only the application package imports ml, ml imports only model, and no import points upward, so the forest can change without a change in the other layers.
+
+ e. **Assertion method:** `assertTrue` that both lists of offending files are empty.
+
 ## 3\. System-wise testing
 
 ### 3.1 Training
@@ -695,13 +1072,13 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
 
 #### Step 2\. Start the run and clean the data
 
-* System cleans every row and outputs a cleaning summary: rows kept, rows dropped for a bad FEN, rows dropped for a missing or unreadable evaluation, and forced-mate rows converted to the cap.
+* System cleans every row and outputs a cleaning summary: rows kept, rows dropped for a bad FEN (not a full six-field FEN), rows dropped for a missing or unreadable evaluation, and forced-mate rows converted to the cap.
 
 * If every row is dropped, system stops with “no usable rows”, writes no model, and leaves any older model untouched.
 
-#### Step 3\. Features and labels
+#### Step 3\. Sign check and labels
 
-* System extracts features and labels each row, then shows the class counts (White / Neutral / Black).
+* System checks the sign of the scores against the board, labels each row, then shows the class counts (White / Neutral / Black).
 
 * If the labels contain only one class, system cancels.
 
@@ -745,9 +1122,9 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
 
 #### Step 3\. Classify
 
-* System extracts the features and runs the position through the forest. The person sees only the result.
+* System reads the position's full FEN (all squares, side to move, castling rights, en passant square, move counters and the count of each kind of piece) and runs it through the forest. The person sees only the result.
 
-* If a feature can’t be computed, that feature is set to 0 and a class is still returned.
+* A FEN without move counters (4 fields) is completed with the counters 0 and 1 first, and a class is still returned.
 
 #### Step 4\. Result
 
@@ -793,6 +1170,20 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
 
  e. **Verification method:** Compare full FEN fields/prefixFens at every restored/alternative position. Check the branch’s parent ID and move sequence; compare original file bytes before/after and reload G1 through a fresh repository. This detects replay aliasing and writing an alternative into the original history.
 
+### 3.4 Move recommender
+
+**Test 3.4.1**
+
+ a. **Requirement:** Suggesting a move while reviewing a game in the match history, without changing it.
+
+ b. **Input:** Saved toy G1, real rules and storage, and a fixed classifier table: P1 and A1 are WHITE, A2 and P2 are BLACK, every other position is NEUTRAL. Also a classifier that is BLACK everywhere except NEUTRAL at A1, one that cannot judge any position, and no classifier at all.
+
+ c. **Scenario:** Ask for suggestions before ply 1 (P0), before ply 2 (P1) and on a branch after d2d4 (A1). Then ask at P0 with the other two classifiers and with none, and at Z.
+
+ d. **Expected outcome:** P0 gives e2e4 and d2d4 after exactly 20 predictions, one per legal reply; P1 gives e7e5 and A1 gives d7d5, each in favor of the side to move. The classifier that is NEUTRAL only at A1 gives d2d4 as the balanced fallback; the one that cannot judge gives an empty list. Z gives an empty list with no prediction. With no classifier `canRecommend` is false and the list is empty. G1’s file is unchanged.
+
+ e. **Verification method:** Compare the suggested Move sets with the hand-written table, count classifier calls around each request and check every suggestion against the legal set. `assertArrayEquals` on G1’s bytes before and after.
+
 ### 3.5 Legal hints
 
 **Test 3.5.1**
@@ -806,6 +1197,18 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
  d. **Expected outcome:** Each result contains exactly three distinct legal moves for its active position. A1’s hints must be legal Black moves. Hint actions preserve the full position/history, add no prediction call, and log P0.positionId()/A1.positionId() respectively with returned count=3.
 
  e. **Verification method:** Compare full Move values with the complete legal set generated for each position. Check the selected side to move, logged position IDs/counts and before/after board/history equality. Predictor-call count must not increase during either hint action. This catches stale-position hints and logging the wrong review position.
+
+**Test 3.5.2**
+
+ a. **Requirement:** Each player gets three hint requests per game.
+
+ b. **Input:** Integrated hint workflow, real rules and usage log, games G1 and G2. P0 has White to move and P1 Black; Z has no legal moves.
+
+ c. **Scenario:** Request hints at P0 four times in G1, then once at P1. Reset G1 and request at P0 again. In G2, request hints at Z.
+
+ d. **Expected outcome:** White’s first three requests each return three distinct legal moves and the count goes 3,2,1,0. The fourth throws IllegalStateException and adds no log event. Black still has three, then two; G2 has three for both sides. After the reset both sides have three and a request works. The request at Z returns [] and logs one event with count=0, and G2 still has three requests.
+
+ e. **Verification method:** Compare the hints with the complete legal set, check `hintsRemaining` after every request and the number of log events (3 after the refusal, 4 after Black’s request).
 
 ## 4\. Acceptance testing for non-functional requirements
 

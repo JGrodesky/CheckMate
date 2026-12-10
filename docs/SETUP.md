@@ -15,9 +15,9 @@ you have the project zip and nothing else.
 Nothing else is required: the project has no third-party runtime libraries, no database, and no
 network calls.
 
-> **Not included:** the trained Random Forest classifier and its training code, which are
-> developed separately by Jude Grodesky. Until it is plugged in, the app still runs and
-> shows the advantage analysis as unavailable (see
+> **Not included:** a trained model file. The Random Forest classes and the trainer that produces the
+> file are in the `ml` package; see `docs/CLASSIFIER_HANDOFF.md` for how to run it. Until a model
+> file is provided, the app still runs and shows the advantage analysis as unavailable (see
 > [Plugging in the trained model](../README.md#plugging-in-the-trained-model)).
 
 ## Install Java and Maven
@@ -133,7 +133,7 @@ Terminal**.
 mvn test
 ```
 
-All 41 tests should pass in a few seconds. The output shows `Tests run: 41, Failures: 0, Errors: 0`
+All 46 tests should pass in a few seconds. The output shows `Tests run: 46, Failures: 0, Errors: 0`
 and ends with `BUILD SUCCESS`.
 
 **2. Test, build and start the app with one command**

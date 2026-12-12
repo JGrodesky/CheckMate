@@ -133,7 +133,7 @@ Terminal**.
 mvn test
 ```
 
-All 46 tests should pass in a few seconds. The output shows `Tests run: 46, Failures: 0, Errors: 0`
+All 48 tests should pass in a few seconds. The output shows `Tests run: 48, Failures: 0, Errors: 0`
 and ends with `BUILD SUCCESS`.
 
 **2. Test, build and start the app with one command**

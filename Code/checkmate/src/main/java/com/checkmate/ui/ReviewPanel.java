@@ -300,7 +300,7 @@ public abstract class ReviewPanel extends JPanel {
             return coloured("No stored prediction", Theme.FAINT);
         }
         if (evaluation.hasLabel()) {
-            return coloured("Prediction: " + evaluation.label().displayName() + " is ahead",
+            return coloured("Prediction: " + evaluation.label().aheadText(),
                     Theme.forAdvantage(evaluation.label()));
         }
         if (com.checkmate.application.PredictionService.NO_MODEL_VERSION

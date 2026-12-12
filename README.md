@@ -41,7 +41,7 @@ Code: *File → Open Folder…* on that folder, then *Terminal → New Terminal*
    mvn test
    ```
 
-   All 46 tests should pass in a few seconds. The output shows `Tests run: 46, Failures: 0, Errors: 0`
+   All 48 tests should pass in a few seconds. The output shows `Tests run: 48, Failures: 0, Errors: 0`
    and ends with `BUILD SUCCESS`.
 
 2. **Test, build and start the app with one command.** `mvn package` runs the tests first, so a
@@ -170,7 +170,7 @@ yet. If there is none, or it cannot be read, the app prints one line to the
 error output and carries on: `PredictionService` answers `UNAVAILABLE` (model version `no-model`)
 for every position. The game, the history screens and the storage format all handle that, so
 nothing breaks while the model is still being trained. `docs/CLASSIFIER_HANDOFF.md` shows how to
-download the data and run the trainer, and `PredictionServiceTest` covers a good file, a missing one
+download the data, run the trainer and check what a model file says with `ModelCheck`, and `PredictionServiceTest` covers a good file, a missing one
 and a broken one.
 
 Two tests protect this arrangement: `LayeringTest` fails if any package other than `application`
@@ -182,7 +182,7 @@ installed model automatically when there is one.
 ```bash
 cd CheckMate-2/Code/checkmate
 
-mvn test                 # 46 tests
+mvn test                 # 48 tests
 mvn package              # runs the tests, then builds target/checkmate.jar with a Main-Class manifest
 mvn compile exec:java    # run from Maven without building the jar
 java -jar target/checkmate.jar
@@ -200,8 +200,8 @@ src/main/java/com/checkmate/
 ├── application/               rules engine, services (game, history, replay, hints, recommender),
 │                              PredictionService (loads the one forest)
 ├── ml/                        the Random Forest: Dataset, PositionFen (a full FEN and a label),
-│                              TreeNode, DecisionTree, RandomForest, and Trainer (builds the model
-│                              file from the CSV)
+│                              TreeNode, DecisionTree, RandomForest, Trainer (builds the model
+│                              file from the CSV) and ModelCheck (shows what a model file says)
 └── ui/                        theme, board, move list, timeline, play and review screens
 ```
 
@@ -210,14 +210,15 @@ model`. Only `PredictionService` uses the `ml` package.
 
 ## Tests
 
-`mvn test` runs 46 tests. There are no tests for the screens, only for the parts that are hard to
+`mvn test` runs 48 tests. There are no tests for the screens, only for the parts that are hard to
 check by looking at the app.
 
-- `MoveRecordTest` (2.2.1.1), `HistoryServiceTest` (2.2.2.1 to 2.2.2.3), `ReplayServiceTest`
+- `MoveRecordTest` (2.2.1.1), `AdvantageTest` (2.2.1.2), `HistoryServiceTest` (2.2.2.1 to 2.2.2.3), `ReplayServiceTest`
   (2.2.3.1 to 2.2.3.3), `MatchRepositoryTest` (2.2.4.1 to 2.2.4.3), `HintServiceTest` (2.2.5.1 and
   2.2.5.2) and `HintBudgetTest` (2.2.6.1).
-- `DecisionTreeTest` (2.1.3.8 and 2.1.3.9) and `PositionFenTest` (2.1.7.5 and 2.1.7.6) cover how the
-  forest splits a node and how a position becomes 84 features, piece counts included.
+- `DecisionTreeTest` (2.1.3.8 and 2.1.3.9), `RandomForestTest` (2.1.5.5) and `PositionFenTest`
+  (2.1.7.5 and 2.1.7.6) cover how the forest splits a node, how its trees vote and how a position
+  becomes 84 features, piece counts included.
 - `PredictionServiceTest` (2.3.1 and 2.3.2) and `LayeringTest` (2.3.3) cover the seam with the
   classifier.
 - `MatchHistorySystemTest` (3.3.1), `AlternativeLineSystemTest` (3.3.2),

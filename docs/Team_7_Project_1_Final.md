@@ -734,6 +734,13 @@ These tests use hand-built trees, so they do not depend on training.
  d. **Expected outcome:** BLACK wins with 3 of 7 votes  
  e. **Assertion method:** `assertEquals(Advantage.BLACK, forest.evaluate(anySample))`
 
+**Test 2.1.5.5**  
+ a. **Class::function for testing:** `RandomForest::votes` (and `RandomForest::evaluate`)  
+ b. **Input:** A forest of 20 trees with every feature offered at every node, trained on 12 rows with a White queen on four different squares (class 0, WHITE) and 12 identical rows with only the two kings (class 1, NEUTRAL). Then the position with a White queen on d4 (a square not in the rows), the kings-only position, a null position, and a forest that has not been trained.  
+ c. **Scenario:** The three vote counts that the forest's answer is taken from  
+ d. **Expected outcome:** The votes for each position are three numbers that add up to 20. Every tree splits on the White queen count, so the queen-on-d4 position gets (20, 0, 0) and `evaluate` answers WHITE, and the kings-only position gets (0, 20, 0) and `evaluate` answers NEUTRAL. A null position throws `IllegalArgumentException`, and an untrained forest throws `IllegalStateException`.  
+ e. **Assertion method:** `assertEquals(20, v[0] + v[1] + v[2])`, `assertEquals(20, queenVotes[0])`, `assertEquals(20, kingVotes[1])`, `assertEquals(Advantage.WHITE, forest.evaluate(queen))`, `assertEquals(Advantage.NEUTRAL, forest.evaluate(kings))`, `assertThrows(IllegalArgumentException.class, ...)`, `assertThrows(IllegalStateException.class, ...)`
+
 #### 2.1.6 `DecisionTree::evaluate`
 
 These tests use a hand-built tree, so they do not depend on training. Tree P is hand-built: the root splits on the half-move clock at 52, the left leaf has distribution \[0, 1, 0\] and the right leaf has distribution \[6/7, 1/7, 0\]. The right leaf is mixed, which happens in a grown tree when rows with identical features have different targets.
@@ -857,6 +864,18 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
  d. **Expected outcome:** The seven `gameChanging` values, in input order, are \[true,true,false,false,false,false,false\]. Only a direct reversal between successful WHITE and BLACK predictions is flagged.
 
  e. **Assertion method:** Use `assertTrue` for the first two results and `assertFalse` for the remaining five. Expected flags are fixed independently of the production method.
+
+**Test 2.2.1.2**
+
+ a. **Class::function for testing:** `Advantage::aheadText`
+
+ b. **Input:** Each of WHITE, BLACK and NEUTRAL.
+
+ c. **Scenario:** Unit test of the sentence the move list, the review panel, the timeline legend and the suggestion list show for a prediction. NEUTRAL is not a side, so it must not read "Neutral is ahead".
+
+ d. **Expected outcome:** WHITE gives "White is ahead", BLACK gives "Black is ahead" and NEUTRAL gives "Neither side is ahead". None of the three contains the word "Neutral". The short names ("White", "Neutral", "Black") that the game-changing note uses are unchanged.
+
+ e. **Assertion method:** `assertEquals` on each sentence and each short name; `assertFalse(text.contains("Neutral"))` for every label.
 
 #### 2.2.2 `HistoryService`
 

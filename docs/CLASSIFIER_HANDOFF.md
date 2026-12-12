@@ -194,3 +194,28 @@ mvn test
 To try it by hand, start the app with `-Dcheckmate.model=<file>`, play a move and open **Match
 history**: the analysis bar and the evaluation of each move should show your labels, and the model
 version should read `rf-v1`.
+
+### What does the model say, without the app?
+
+If the app seems to show the same label for everything, first find out whether the forest or the
+app is responsible. `ModelCheck` loads a model file and prints how many of the 100 trees vote
+WHITE, NEUTRAL and BLACK on nine built-in positions (the start, a quiet opening, and positions where
+White or Black has lost a queen, a rook or a knight, and two bare kings), next to what a chess player
+would say:
+
+```powershell
+java -cp target/classes com.checkmate.ml.ModelCheck src\main\resources\rf-v1.model
+java -cp target/classes com.checkmate.ml.ModelCheck bundled        # the model the app would load
+java -cp target/classes com.checkmate.ml.ModelCheck <model> "<full six-field FEN>" "<another FEN>"
+```
+
+If a position with a missing queen gets mostly NEUTRAL votes here, the forest is the cause, and the
+answer is in training (more rows, other settings, see above). If it gets the right votes here but the
+app still shows NEUTRAL, the app is running another model than the file you checked (an older
+`target/classes/rf-v1.model`, a different `-Dcheckmate.model`) or has a bug. The path from a move to
+the screen is `GameService` -> `PredictionService` -> the forest, and it passes the forest's answer
+through unchanged: a test of it with a model that separates material (no other changes) showed
+WHITE and BLACK as soon as a queen was lost.
+
+On the screens a NEUTRAL answer reads "Neither side is ahead" (`Advantage.aheadText`). Earlier builds
+read "Neutral is ahead", which was only wording: NEUTRAL means neither side.

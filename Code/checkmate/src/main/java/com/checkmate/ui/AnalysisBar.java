@@ -145,7 +145,7 @@ public final class AnalysisBar extends JComponent {
             return "not evaluated";
         }
         if (result.hasLabel()) {
-            return result.label().displayName() + " is ahead";
+            return result.label().aheadText();
         }
         return "prediction unavailable";
     }

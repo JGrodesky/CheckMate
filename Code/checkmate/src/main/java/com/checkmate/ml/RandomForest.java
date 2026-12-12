@@ -57,9 +57,11 @@ public class RandomForest implements IClassifier {
         }
     }
 
-    /** Majority vote of the trees; the lowest class index wins a tie. */
-    @Override
-    public Advantage evaluate(PositionFen position) {
+    /**
+     * How many trees vote for each class (WHITE, NEUTRAL, BLACK, in that order) on this position.
+     * The votes add up to the number of trees.
+     */
+    public int[] votes(PositionFen position) {
         if (position == null) {
             throw new IllegalArgumentException("position is null");
         }
@@ -70,6 +72,13 @@ public class RandomForest implements IClassifier {
         for (DecisionTree tree : trees) {
             votes[tree.evaluate(position).ordinal()]++;
         }
+        return votes;
+    }
+
+    /** Majority vote of the trees; the lowest class index wins a tie. */
+    @Override
+    public Advantage evaluate(PositionFen position) {
+        int[] votes = votes(position);
         int best = 0;
         for (int c = 1; c < votes.length; c++) {
             if (votes[c] > votes[best]) {

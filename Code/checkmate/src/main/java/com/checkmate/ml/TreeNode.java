@@ -9,7 +9,7 @@ public class TreeNode {
     static final int CLASSES = 3;
 
     private int featureIndex;
-    private double threshold; // for the number features (70 to 83): values <= threshold go left
+    private double threshold; // for the number features (70 to 84): values <= threshold go left
     private String category; // for the other features: a position whose label equals this goes left
     private double value; // majority class index (lowest index on a tie)
     private double impurity; // Gini
@@ -47,7 +47,7 @@ public class TreeNode {
         return node;
     }
 
-    /** A hand-built internal node on a number feature (70 to 83): values <= threshold go left. */
+    /** A hand-built internal node on a number feature (70 to 84): values <= threshold go left. */
     static TreeNode split(int featureIndex, double threshold, TreeNode left, TreeNode right) {
         if (!PositionFen.isNumeric(featureIndex) || featureIndex >= PositionFen.FEATURES) {
             throw new IllegalArgumentException("feature " + featureIndex + " is not a number feature");

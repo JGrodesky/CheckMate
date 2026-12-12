@@ -2,7 +2,9 @@
 
 The classifier is one Random Forest, `com.checkmate.ml.RandomForest`. There is only one forest in the
 app. `com.checkmate.ml.Trainer` trains it once and saves it to a model file, and the app reads that
-file when it starts.
+file when it starts. **The trained model is committed to the repository** at
+`Code/checkmate/src/main/resources/rf-v1.model`, so the app and the tests use it as soon as the
+branch is checked out. Nobody needs the dataset or the Trainer unless the model is being replaced.
 
 The app asks a single class, `PredictionService`, "who is ahead in this position?". The service
 holds the forest and does not let any other class see it.
@@ -28,7 +30,8 @@ model (every position is `UNAVAILABLE`). Nothing crashes.
 ## What the forest reads
 
 `PositionFen` stores one thing: a **full FEN** (all six fields) and, for training rows, the label.
-The forest reads the FEN's own labels and also counts the pieces on the board, 84 features in all:
+The forest reads the FEN's own labels, counts the pieces on the board and works out the material
+balance, 85 features in all:
 
 | Features | What | Values |
 |---|---|---|
@@ -39,19 +42,37 @@ The forest reads the FEN's own labels and also counts the pieces on the board, 8
 | 70 | half-move clock | a whole number, as written in the FEN |
 | 71 | full-move number | a whole number, as written in the FEN |
 | 72 to 83 | piece counts: how many White pawns, knights, bishops, rooks, queens and kings are on the board, then the same for Black (order `P N B R Q K p n b r q k`) | a whole number counted from the placement part of the FEN (8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1 at the start) |
+| 84 | material balance: White's piece points minus Black's (pawn 1, knight 3, bishop 3, rook 5, queen 9, kings 0) | a whole number, positive when White is ahead; 0 at the start, 5 when White has an extra rook |
 
 A split on a label feature asks "does it equal this label?" (for example "is there a White queen on
-d1?"). A split on a number (the two counters and the twelve piece counts) compares with a threshold
-halfway between two values, for example "are there no White queens?" is feature 76 at 0.5. Nothing is
-given a point value: a queen is a 1 in the queen count, the same as a pawn is a 1 in the pawn count.
+d1?"). A split on a number (the two counters, the twelve piece counts and the material balance)
+compares with a threshold halfway between two values, for example "are there no White queens?" is
+feature 76 at 0.5 and "is White at least a minor piece ahead?" is feature 84 at 2.5. The piece counts
+are plain counts (a queen is a 1 in the queen count, the same as a pawn is a 1 in the pawn count).
+**The material balance is the one place a piece gets a point value**, and it is the only one the forest
+sees. When two features separate the rows equally well, the lower feature number wins.
 
 **Why the counts are there.** With squares only, the forest can say "there is a queen on d1" but not
 "White has no queen": the queen could be on any of 64 squares and each needs its own split. On the
 real file (20,000 rows, neutral limit 100) that version scored 53%, only 7 points above always
 answering NEUTRAL (47%). The counts give the forest the fact that decides most positions in one
-split. On made-up positions whose labels come from the material difference plus noise, they took
-the forest from about 65% to about 87%. Real scores also depend on tactics and position, so expect
-less; the way to find out is to run the Trainer on the real file again with the same settings.
+split.
+
+**Why the material balance is there.** The counts say how many queens each side has, but not who is
+ahead, and working that out from twelve separate counts takes many splits. On 100,000 rows sampled
+from the real file (194,318 rows given to us by Team 7, neutral limit 100, 9 features per node) the
+forest with the counts but no balance called 44.7% of the held-out positions with a minor piece or more
+of material difference NEUTRAL, and named the side that was ahead in only 39% of them, against 28.3% NEUTRAL
+by Stockfish. With the balance, and with every tree grown on a class-balanced sample, the same
+positions are called NEUTRAL 22.5% of the time and the side ahead is named 75.2% of the time:
+
+| Version (100,000 rows, 100 trees, 9 features, limit 100) | Accuracy | Average share found | Minor piece or more ahead: names the side ahead | NEUTRAL |
+|---|---|---|---|---|
+| Squares, counters and piece counts | 60.7% | 55.1% | 39% | 44.7% |
+| + material balance and class-balanced sampling (**shipped**) | 66.1% | 64.9% | 75.2% | 22.5% |
+
+"Average share found" is how much of each label the forest finds, averaged (33% is what giving one
+answer scores). Accuracy alone hides the change, because always answering NEUTRAL already scores 46.7%.
 
 Two details about the FEN that matter:
 
@@ -85,7 +106,8 @@ java -cp target/classes com.checkmate.ml.Trainer "C:\Users\Jude\.cache\kagglehub
 The arguments are the CSV file, the number of rows to sample (default 20,000) and the model file to
 write (default `rf-v1.model` in the current folder; `none` trains and reports without saving). Two
 more are optional: how many features each tree node looks at (default 9) and the number of trees
-(default 100). A sixth sets the neutral limit in centipawns (default 100). `chessData.csv` has millions of rows and is
+(default 100). A sixth sets the neutral limit in centipawns (default 100) and a seventh the class
+sampling, `balanced` (default) or `plain`. `chessData.csv` has millions of rows and is
 ordered game by game, so the trainer samples rows at random from the whole file rather than reading
 the first ones. The same seed always gives the same sample.
 
@@ -107,8 +129,9 @@ What it does, in order, and prints as it goes:
    +-150 cp, so changing the limit does not change it. The numbers 0, 1 and 2 are the position of
    each label in the `Advantage` enum, which is what the forest and the app both use.
 4. **Split** 80% train and 20% held out, stratified by label.
-5. **Train** 100 trees, 9 features (the whole number part of the square root of 84) tried per split,
-   seed 42. If none of the 9 can split a node, more features are tried, in random order, until one
+5. **Train** 100 trees, 9 features (the whole number part of the square root of 85) tried per split,
+   seed 42. Each tree is grown on a class-balanced sample: the same number of WHITE, NEUTRAL and BLACK
+   rows, drawn with replacement (`balanced`, the seventh argument; `plain` gives an ordinary bootstrap). If none of the 9 can split a node, more features are tried, in random order, until one
    can. Report the accuracy, what always answering the commonest label would score, and the
    confusion matrix with the share of each label found, on the held-out 20%.
 6. **Save** the model file.
@@ -119,23 +142,39 @@ Things to know:
   trainer prints with the "always answering ..." line above it: on the first 20,000-row run
   (squares and counters only, neutral limit 150) NEUTRAL was 58% of the rows and the forest scored
   61%, so it was mostly answering NEUTRAL; at limit 100 it scored 53% against 47%. The piece counts
-  were added after that. Run the same command again and compare, and watch the gap above the
-  "always answering" line, not the accuracy alone.
-- **Point values in the trainer.** The sign check (step 2) counts material with the usual 1, 3, 3, 5,
-  9 values, but only to tell which way round the scores in the file are. The forest never sees them.
+  (60.7%) and then the material balance with class-balanced sampling (66.1%) were added after that,
+  on 100,000 rows: see the table above. The 80% target is still not reached: the best we measured is
+  66.1%, and Stockfish itself calls about 28% of the positions with a minor piece or more of
+  difference NEUTRAL, which a forest that cannot see a recapture will not reproduce. Run the same
+  command again and compare, and watch the gap above the "always answering" line and the "average
+  share found", not the accuracy alone.
+- **Point values.** The forest's material balance (feature 84) and the trainer's sign check (step 2) and
+  report count material with the usual 1, 3, 3, 5, 9 values. The design document first said that no
+  piece would be given a point value; this is the one exception, and it is why the balance is in one
+  feature only, so a team that would rather not use it can set it aside (retrain after removing
+  `MATERIAL` from `PositionFen`).
 - **Checking the labels against chess sense.** For each limit the trainer prints how many rows have
   one side at least a minor piece (a knight or bishop, 3 points) ahead in material, and how many of
-  those Stockfish calls NEUTRAL. After training it prints the same for the held-out rows and says how
-  many the forest calls NEUTRAL. A minor piece is worth about 300 cp, so at the default limit of 100
-  such positions are normally `WHITE` or `BLACK`; the exceptions are positions in the middle of an
-  exchange, or with compensation for the piece. If Stockfish's share is low but the forest's is high,
-  the labels are fine and the forest is not reading material well enough.
+  those Stockfish calls NEUTRAL. After training it prints, for the held-out rows with a minor piece,
+  a rook and a queen or more of difference, how many Stockfish calls NEUTRAL, how many the forest
+  calls NEUTRAL, how many it gives to the side that is ahead and how many to the other side. A minor
+  piece is worth about 300 cp, so at the default limit of 100 such positions are normally `WHITE` or
+  `BLACK`; the exceptions are positions in the middle of an exchange, or with compensation for the
+  piece. If Stockfish's share is low but the forest's is high, the labels are fine and the forest is
+  not reading material well enough. The shipped settings give (held-out, 100,000 rows):
+
+  | One side ahead by | Rows | Stockfish NEUTRAL | Forest NEUTRAL | Forest names the side ahead | Forest names the other side |
+  |---|---|---|---|---|---|
+  | a minor piece or more | 2,432 | 28.3% | 22.5% | 75.2% | 2.3% |
+  | a rook or more | 717 | 28.9% | 16.6% | 80.8% | 2.6% |
+  | a queen or more | 149 | 38.3% | 26.2% | 71.8% | 2.0% |
+
 - **Trying other settings.** Training is quick enough to experiment. A list such as
-  `9,24,84` as the fourth argument trains one forest for each number of features per node on the
+  `9,24,85` as the fourth argument trains one forest for each number of features per node on the
   same split, prints a table of accuracies and saves the most accurate one:
 
   ```powershell
-  java -cp target/classes com.checkmate.ml.Trainer "<chessData.csv>" 20000 none 9,24,84
+  java -cp target/classes com.checkmate.ml.Trainer "<chessData.csv>" 20000 none 9,24,85
   ```
 
   The same works for the neutral limit: `... none 9 100 50,100,150` trains at each limit and prints
@@ -148,16 +187,29 @@ Things to know:
   with the number of rows and with the features per node. The first run on the real file (16,000
   training rows, 8 features per node, squares and counters only) took 12 seconds. A test with the
   piece counts on 20,000 made-up positions took 11 seconds and wrote a 2.6 MB file; 60,000 took 38
-  seconds and 7 MB, about 120 to 130 bytes for every row sampled. Real positions may differ, so scale up
-  in steps (100,000 rows should take a couple of minutes and stay under 15 MB). Check the size of the file before committing a model to
-  the repository (GitHub refuses files over 100 MB).
-- **Models saved before the piece counts.** A model file made before the counts were added still
-  loads, because the file format did not change, but its trees only use features 0 to 71 and never
-  look at a count. Run the Trainer again to get the benefit.
+  seconds and 7 MB, about 120 to 130 bytes for every row sampled. On real positions (85 features, class-balanced
+  sampling) 100,000 rows took 60 seconds to train and 69 seconds in all and wrote a 19.6 MB file,
+  about 196 bytes per row. Scale up in steps and check the size of the file before committing a model
+  to the repository (GitHub refuses files over 100 MB). The Trainer needs a large Java heap for
+  that many rows: start it with `java -Xmx4g` (or more).
+- **Models saved before the piece counts or the material balance.** A model file made before the
+  counts (72 features) or before the balance (84 features) still loads, because the file format did
+  not change, but its trees never look at the newer features. Run the Trainer again to get the
+  benefit. An older `rf-v1.model` that someone trained and left uncommitted in `src/main/resources` is replaced by the committed one when the branch is pulled; if git refuses because the untracked file would be overwritten, move that file away first.
 - **Not in the report.** The design document also lists per-feature importances. The forest does
   not compute them yet.
 - **Using the file.** Either copy it to `src/main/resources/rf-v1.model` and rebuild, or run the app
   with `-Dcheckmate.model=<file>`.
+- **Replacing the committed model.** Train, copy the new file over
+  `Code/checkmate/src/main/resources/rf-v1.model`, run `mvn clean package`, run
+  `ModelCheck bundled` and `mvn test`, and commit the file. It is 19.6 MB (about 5 MB once git
+  compresses it), so every replacement adds that much to the repository's history; replace it when
+  the model really has changed, not on every experiment. GitHub warns about files over 50 MB and
+  refuses files over 100 MB: a model trained on a few hundred thousand rows will reach 38 MB or
+  more, so check the size before committing. `.gitattributes` marks `*.model` as binary; do not remove
+  that line, or git on Windows may rewrite the file's line endings and break it. The bundled model
+  was trained on the 194,318-row sample file Team 7 produced from the Kaggle data (100,000 of its rows,
+  settings in the table above), with `balanced` class sampling and seed 42.
 
 ## What the app gives the forest and expects back
 
@@ -194,3 +246,67 @@ mvn test
 To try it by hand, start the app with `-Dcheckmate.model=<file>`, play a move and open **Match
 history**: the analysis bar and the evaluation of each move should show your labels, and the model
 version should read `rf-v1`.
+
+### What does the model say, without the app?
+
+If the app seems to show the same label for everything, first find out whether the forest or the
+app is responsible. `ModelCheck` loads a model file and prints how many of the 100 trees vote
+WHITE, NEUTRAL and BLACK on eleven built-in positions (the start, a quiet opening, a middlegame with
+every piece and the same middlegame with a queen, a rook or a knight missing, an early game in which
+White has lost the queen, two endgames and two bare kings), next to what a chess player would say:
+
+```powershell
+java -cp target/classes com.checkmate.ml.ModelCheck src\main\resources\rf-v1.model
+java -cp target/classes com.checkmate.ml.ModelCheck bundled        # the model the app would load
+java -cp target/classes com.checkmate.ml.ModelCheck <model> "<full six-field FEN>" "<another FEN>"
+```
+
+If a position with a missing queen gets mostly NEUTRAL votes here, the forest is the cause, and the
+answer is in training (more rows, other settings, see above) or in what the forest cannot see (next
+section). If it gets the right votes here but the
+app still shows NEUTRAL, the app is running another model than the file you checked (an older
+`target/classes/rf-v1.model`, a different `-Dcheckmate.model`) or has a bug. The path from a move to
+the screen is `GameService` -> `PredictionService` -> the forest, and it passes the forest's answer
+through unchanged: a test of it with a model that separates material (no other changes) showed
+WHITE and BLACK as soon as a queen was lost.
+
+On the screens a NEUTRAL answer reads "Neither side is ahead" (`Advantage.aheadText`). Earlier builds
+read "Neutral is ahead", which was only wording: NEUTRAL means neither side.
+
+### What the forest cannot see
+
+The forest reads the board as a list of labels and numbers. It does not know whose pieces attack
+whose, so it cannot tell a piece that has been won for good from one that is about to be taken
+back. The Kaggle file is full of the second kind. In our 194,318-row sample, positions in which one
+side has a minor piece or more less are labelled like this (Stockfish's label, neutral limit 100):
+
+| Phase of the game | Side that is behind has the move | Stockfish says NEUTRAL | Says the side ahead |
+|---|---|---|---|
+| Moves 1 to 10 | yes (290 rows) | 76% | 11% |
+| Moves 11 to 30 | yes (9,657 rows) | 47% | 35% |
+| Moves 11 to 30 | no (1,716 rows) | 10% | 80% |
+| After move 30 | yes (7,918 rows) | 17% | 71% |
+| After move 30 | no (4,156 rows) | 8% | 88% |
+
+A position in which the side that is behind is to move is usually the moment after a capture, with
+the recapture still to come, so Stockfish calls it close to even. When a person builds such a
+position by hand ("White has just lost its queen, White to move") the forest answers the way the data
+does, with a hedge. There are also very few examples to learn from: only 22 of the 194,318 rows have
+a queen-sized difference in the first ten moves. This is why a queen lost early in a game can still
+read NEUTRAL, or even lean the wrong way on one position. Endgames, which have far more examples and
+fewer pieces to hide a recapture, are answered with much more confidence (76 to 87 of 100 trees in
+`ModelCheck`).
+
+What would help, in the order we would try it:
+
+1. **More rows.** Training on all 194,318 rows of the sample instead of 100,000 scored 66.2% instead
+   of 66.1%, found the same shares in the held-out table and doubled the file to 38 MB, so more
+   rows of this kind do not help by themselves. The full file has millions of rows, which we could
+   not try.
+2. **A feature that sees captures.** For example the value of the best capture open to the side to
+   move and whether the captured piece is defended. The `model` package already has the move
+   generator. We tried simple attack features (attacked and undefended pieces for each side) and they
+   gained only 0.5 points of accuracy, so we did not ship them; a proper exchange evaluation was not
+   tried.
+3. **A minimum leaf size.** Requiring 20 rows in a leaf made the file 3.4 MB instead of 19.6 MB for
+   64.3% accuracy; it is not in the Trainer.

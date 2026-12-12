@@ -70,6 +70,40 @@ class DecisionTreeTest {
     }
 
     @Test
+    @DisplayName("Test 2.1.3.10 - DecisionTree::splitNode splits on the material balance when no single count or square separates the classes")
+    void materialBalanceSeparatesWhatNoCountCan() {
+        // WHITE: an extra White knight, bishop, rook or queen, each on two squares. BLACK: the same for
+        // Black. NEUTRAL: only the two kings. No single piece count or square covers every WHITE row,
+        // but the material balance is at least +3 for all of them and at most -3 for all BLACK rows.
+        List<PositionFen> rows = new ArrayList<>();
+        String[] extra = {"N", "B", "R", "Q"};
+        String[] squares = {"1%s6", "2%s5"};
+        for (String piece : extra) {
+            for (String square : squares) {
+                rows.add(PositionFen.fromFen(
+                        "k7/8/8/8/8/" + String.format(square, piece) + "/8/K7 w - - 0 1", 0));
+                rows.add(PositionFen.fromFen(
+                        "k7/8/8/8/8/" + String.format(square, piece.toLowerCase()) + "/8/K7 w - - 0 1", 2));
+            }
+        }
+        for (int i = 0; i < 8; i++) {
+            rows.add(PositionFen.fromFen(board("w"), 1));
+        }
+        DecisionTree tree = new DecisionTree(PositionFen.FEATURES, new Random(1));
+        tree.grow(rows);
+        TreeNode root = tree.getRoot();
+
+        assertEquals(PositionFen.MATERIAL, root.getFeatureIndex());
+        assertTrue(root.isNumeric());
+        assertEquals(5, tree.nodeCount()); // two splits for three classes, all on the balance
+
+        // Pieces on squares the tree has never seen, and a balance of 0 made of other pieces.
+        assertEquals(Advantage.WHITE, tree.evaluate(PositionFen.fromFen("k7/8/8/8/8/8/3R4/K7 w - - 0 1")));
+        assertEquals(Advantage.BLACK, tree.evaluate(PositionFen.fromFen("k7/8/8/8/8/8/3q4/K7 w - - 0 1")));
+        assertEquals(Advantage.NEUTRAL, tree.evaluate(PositionFen.fromFen("k7/3r4/8/8/8/8/3R4/K7 w - - 0 1")));
+    }
+
+    @Test
     @DisplayName("Test 2.1.3.8 - DecisionTree::splitNode leaves identical rows as one mixed leaf however few features are sampled")
     void identicalRowsStayOneLeaf() {
         List<PositionFen> rows = new ArrayList<>();

@@ -112,7 +112,7 @@ final class SuggestionDialog {
                 notation = recommendation.move().coordinates();
             }
             String verdict = recommendation.evaluation().hasLabel()
-                    ? recommendation.evaluation().label().displayName() + " is ahead"
+                    ? recommendation.evaluation().label().aheadText()
                     : "no prediction";
             Color ink = recommendation.evaluation().hasLabel()
                     ? Theme.forAdvantage(recommendation.evaluation().label())

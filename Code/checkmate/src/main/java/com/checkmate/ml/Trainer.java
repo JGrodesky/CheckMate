@@ -19,16 +19,20 @@ import java.util.TreeMap;
  * Run it from Code/checkmate after {@code mvn compile}:
  *
  * <pre>
- * java -cp target/classes com.checkmate.ml.Trainer CSV_FILE [ROWS] [MODEL_FILE] [FEATURES_PER_NODE] [TREES] [NEUTRAL_LIMIT]
+ * java -cp target/classes com.checkmate.ml.Trainer CSV_FILE [ROWS] [MODEL_FILE] [FEATURES_PER_NODE] [TREES] [NEUTRAL_LIMIT] [CLASS_SAMPLING]
  * </pre>
  *
- * FEATURES_PER_NODE is how many features each tree node looks at (0 = the square root of 84, which is
- * 9). It may be a list such as {@code 9,24,84}: one forest is trained for each value on the same
+ * FEATURES_PER_NODE is how many features each tree node looks at (0 = the square root of 85, which is
+ * 9). It may be a list such as {@code 9,24,85}: one forest is trained for each value on the same
  * split, a table compares them, and the most accurate one is saved. MODEL_FILE may be {@code none}
  * to train and report without saving. NEUTRAL_LIMIT is how many centipawns either side must be ahead
  * before a position is called WHITE or BLACK instead of NEUTRAL; it may also be a list such as
  * {@code 50,100,150}, in which case every limit is tried and nothing is saved (accuracies of
- * different limits are not comparable, so pick one and run again to save).
+ * different limits are not comparable, so pick one and run again to save). CLASS_SAMPLING is
+ * {@code balanced} (the default: every tree is grown on a sample with as many WHITE, NEUTRAL and
+ * BLACK rows, so the forest does not just favour the commonest label) or {@code plain} (an ordinary
+ * bootstrap sample). On real data, with the material balance feature, balanced found more of the
+ * decisive positions at the same accuracy.
  *
  * The file has one row per position: {@code FEN,Evaluation[,Move]}. The evaluation is a Stockfish
  * score in centipawns ({@code +56}, {@code -10}) or a forced mate ({@code #+2}, {@code #-3}).
@@ -48,8 +52,10 @@ public final class Trainer {
     /** The sign check only looks at scores further from zero than this, which are clear whatever the neutral limit. */
     static final int SIGN_CHECK_LIMIT = 150;
 
-    /** A knight or bishop is worth this much in the material count used for the sign check and the report (never given to the forest). */
+    /** A knight or bishop is worth this much in the material counts used for the sign check and the report. */
     static final int MINOR_PIECE = 3;
+    static final int ROOK = 5;
+    static final int QUEEN = 9;
 
     /** A forced mate counts as this many centipawns, minus the number of moves to the mate. */
     static final int MATE_CAP = 10_000;
@@ -72,10 +78,11 @@ public final class Trainer {
     }
 
     public static void main(String[] args) throws IOException {
-        if (args.length < 1 || args.length > 6) {
+        if (args.length < 1 || args.length > 7) {
             System.err.println("usage: Trainer CSV_FILE [ROWS (default " + DEFAULT_ROWS + ")] [MODEL_FILE (default rf-v1.model, or none)]"
-                    + " [FEATURES_PER_NODE, e.g. 9 or 9,24,84 (default 9)] [TREES (default 100)]"
-                    + " [NEUTRAL_LIMIT in cp, e.g. 100 or 50,100,150 (default " + NEUTRAL_LIMIT + ")]");
+                    + " [FEATURES_PER_NODE, e.g. 9 or 9,24,85 (default 9)] [TREES (default 100)]"
+                    + " [NEUTRAL_LIMIT in cp, e.g. 100 or 50,100,150 (default " + NEUTRAL_LIMIT + ")]"
+                    + " [CLASS_SAMPLING: balanced (default) or plain]");
             System.exit(2);
         }
         Path csv = Path.of(args[0]);
@@ -85,6 +92,12 @@ public final class Trainer {
         int[] featureCounts = parseCounts(args.length > 3 ? args[3] : "0");
         int trees = args.length > 4 ? Integer.parseInt(args[4]) : 100;
         int[] limits = parseLimits(args.length > 5 ? args[5] : String.valueOf(NEUTRAL_LIMIT));
+        String sampling = args.length > 6 ? args[6].toLowerCase() : "balanced";
+        if (!sampling.equals("balanced") && !sampling.equals("plain")) {
+            System.err.println("CLASS_SAMPLING must be balanced or plain, not " + args[6]);
+            System.exit(2);
+        }
+        boolean balanced = sampling.equals("balanced");
         if (!Files.isRegularFile(csv)) {
             System.err.println("Not a file: " + csv + "\nGive the path of the .csv file itself, for example .../chessData.csv");
             System.exit(1);
@@ -171,8 +184,9 @@ public final class Trainer {
 
             for (int count : featureCounts) {
                 int perNode = count > 0 ? count : Math.max(1, (int) Math.sqrt(PositionFen.FEATURES));
-                System.out.printf("%nTraining %d trees with %d features per node (this is the slow step) ...%n", trees, perNode);
-                RandomForest forest = new RandomForest(trees, count, SEED);
+                System.out.printf("%nTraining %d trees with %d features per node, %s class sampling (this is the slow step) ...%n",
+                        trees, perNode, sampling);
+                RandomForest forest = new RandomForest(trees, count, SEED, balanced);
                 long t0 = System.nanoTime();
                 forest.fit(train);
                 double seconds = (System.nanoTime() - t0) / 1e9;
@@ -180,19 +194,27 @@ public final class Trainer {
 
                 int[][] confusion = new int[3][3];
                 int correct = 0;
-                int heldLead = 0;
-                int heldLeadTruthNeutral = 0;
-                int heldLeadForestNeutral = 0;
+                int[] tierLead = {MINOR_PIECE, ROOK, QUEEN};
+                int[][] tier = new int[3][5]; // rows, Stockfish NEUTRAL, forest NEUTRAL, names the side ahead, names the other side
                 for (PositionFen p : test) {
                     int predicted = forest.evaluate(p).ordinal();
                     confusion[p.getLabel()][predicted]++;
-                    if (Math.abs(materialDifference(p.getFen())) >= MINOR_PIECE) {
-                        heldLead++;
-                        if (p.getLabel() == Advantage.NEUTRAL.ordinal()) {
-                            heldLeadTruthNeutral++;
-                        }
-                        if (predicted == Advantage.NEUTRAL.ordinal()) {
-                            heldLeadForestNeutral++;
+                    int gap = materialDifference(p.getFen());
+                    for (int t = 0; t < tierLead.length; t++) {
+                        if (Math.abs(gap) >= tierLead[t]) {
+                            tier[t][0]++;
+                            if (p.getLabel() == Advantage.NEUTRAL.ordinal()) {
+                                tier[t][1]++;
+                            }
+                            if (predicted == Advantage.NEUTRAL.ordinal()) {
+                                tier[t][2]++;
+                            }
+                            int ahead = gap > 0 ? Advantage.WHITE.ordinal() : Advantage.BLACK.ordinal();
+                            if (predicted == ahead) {
+                                tier[t][3]++;
+                            } else if (predicted != Advantage.NEUTRAL.ordinal()) {
+                                tier[t][4]++;
+                            }
                         }
                     }
                     if (predicted == p.getLabel()) {
@@ -217,9 +239,17 @@ public final class Trainer {
                 }
                 double averageFound = foundCount == 0 ? Double.NaN : foundSum / foundCount;
                 System.out.printf("Average share of each label found: %s (always answering one label gives 33.3%%)%n", percent(averageFound));
-                System.out.printf("Held-out rows with a minor piece or more ahead: %,d; Stockfish calls %s NEUTRAL, the forest calls %s NEUTRAL%n",
-                        heldLead, heldLead == 0 ? "n/a" : percent(heldLeadTruthNeutral / (double) heldLead),
-                        heldLead == 0 ? "n/a" : percent(heldLeadForestNeutral / (double) heldLead));
+                System.out.println("Held-out rows where one side is ahead in material (share of those rows):");
+                System.out.println("                          rows   Stockfish NEUTRAL   forest NEUTRAL   forest names the side ahead   forest names the other side");
+                String[] tierName = {"a minor piece or more", "a rook or more", "a queen or more"};
+                for (int t = 0; t < tierLead.length; t++) {
+                    int rowsInTier = tier[t][0];
+                    System.out.printf("  %-21s %,6d   %17s   %14s   %27s   %27s%n", tierName[t], rowsInTier,
+                            rowsInTier == 0 ? "n/a" : percent(tier[t][1] / (double) rowsInTier),
+                            rowsInTier == 0 ? "n/a" : percent(tier[t][2] / (double) rowsInTier),
+                            rowsInTier == 0 ? "n/a" : percent(tier[t][3] / (double) rowsInTier),
+                            rowsInTier == 0 ? "n/a" : percent(tier[t][4] / (double) rowsInTier));
+                }
                 results.add(new Result(limit, perNode, accuracy, baseline, Advantage.values()[majority], averageFound, seconds));
                 if (accuracy > bestAccuracy) {
                     bestAccuracy = accuracy;
@@ -273,7 +303,7 @@ public final class Trainer {
         return limits;
     }
 
-    /** Reads "9" or "9,24,84" into the numbers; 0 stands for the default (the square root of the feature count). */
+    /** Reads "9" or "9,24,85" into the numbers; 0 stands for the default (the square root of the feature count). */
     static int[] parseCounts(String text) {
         String[] parts = text.split(",");
         int[] counts = new int[parts.length];
@@ -436,7 +466,7 @@ public final class Trainer {
      * Who has more material, as 1 (White), -1 (Black) or 0, counting P=1, N=3, B=3, R=5, Q=9 and
      * leaving the kings out. This is only used to work out which way round the scores in the file
      * are (see fixSigns), and to report how rows with a clear material lead were labelled and
-     * answered. The forest never sees these numbers; it reads the piece letters.
+     * answered. The report uses the same values as the forest's material balance feature (PositionFen).
      */
     private static int material(String fen) {
         return Integer.signum(materialDifference(fen));

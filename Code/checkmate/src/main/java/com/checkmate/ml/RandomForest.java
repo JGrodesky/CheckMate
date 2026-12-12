@@ -27,6 +27,7 @@ public class RandomForest implements IClassifier {
 
     private final int nEstimators;
     private final int maxFeatures; // features tried per node; 0 means sqrt(number of features)
+    private final boolean balanced; // each tree sees as many WHITE as NEUTRAL as BLACK rows
     private final Random rng;
     // TODO: Figure C1 shows List<TreeModel>, which is not defined; DecisionTree used for now.
     private final List<DecisionTree> trees = new ArrayList<>();
@@ -36,8 +37,14 @@ public class RandomForest implements IClassifier {
     }
 
     RandomForest(int nEstimators, int maxFeatures, long seed) {
+        this(nEstimators, maxFeatures, seed, false);
+    }
+
+    /** With balanced = true each tree is grown on a sample with the same number of rows of every label. */
+    RandomForest(int nEstimators, int maxFeatures, long seed, boolean balanced) {
         this.nEstimators = nEstimators;
         this.maxFeatures = maxFeatures;
+        this.balanced = balanced;
         this.rng = new Random(seed);
     }
 
@@ -53,13 +60,15 @@ public class RandomForest implements IClassifier {
         Dataset.init(positions, rng.nextLong());
         trees.clear();
         for (int i = 0; i < nEstimators; i++) {
-            growTree(Dataset.bootstrap());
+            growTree(balanced ? Dataset.balancedBootstrap() : Dataset.bootstrap());
         }
     }
 
-    /** Majority vote of the trees; the lowest class index wins a tie. */
-    @Override
-    public Advantage evaluate(PositionFen position) {
+    /**
+     * How many trees vote for each class (WHITE, NEUTRAL, BLACK, in that order) on this position.
+     * The votes add up to the number of trees.
+     */
+    public int[] votes(PositionFen position) {
         if (position == null) {
             throw new IllegalArgumentException("position is null");
         }
@@ -70,6 +79,13 @@ public class RandomForest implements IClassifier {
         for (DecisionTree tree : trees) {
             votes[tree.evaluate(position).ordinal()]++;
         }
+        return votes;
+    }
+
+    /** Majority vote of the trees; the lowest class index wins a tie. */
+    @Override
+    public Advantage evaluate(PositionFen position) {
+        int[] votes = votes(position);
         int best = 0;
         for (int c = 1; c < votes.length; c++) {
             if (votes[c] > votes[best]) {

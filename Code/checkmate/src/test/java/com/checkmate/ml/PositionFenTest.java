@@ -25,13 +25,15 @@ class PositionFenTest {
     @Test
     @DisplayName("Test 2.1.7.5 - PositionFen::fromFen counts each kind of piece on the starting position")
     void startingPositionCounts() {
-        assertEquals(84, PositionFen.FEATURES);
+        assertEquals(85, PositionFen.FEATURES);
+        assertEquals(84, PositionFen.MATERIAL);
         assertEquals(72, PositionFen.PIECE_COUNT);
         assertArrayEqualsCounts(new int[] {8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1}, counts(START));
         // the two move counters are still where they were
         PositionFen start = PositionFen.fromFen(START);
         assertEquals(0, start.number(PositionFen.HALF_MOVE));
         assertEquals(1, start.number(PositionFen.FULL_MOVE));
+        assertEquals(0, start.number(PositionFen.MATERIAL)); // equal material
         for (int feature = 0; feature < PositionFen.HALF_MOVE; feature++) {
             assertFalse(PositionFen.isNumeric(feature), "feature " + feature);
         }
@@ -61,6 +63,24 @@ class PositionFenTest {
         }
         assertEquals(-1, PositionFen.countFeature('x'));
         assertEquals(-1, PositionFen.countFeature('-'));
+    }
+
+    @Test
+    @DisplayName("Test 2.1.7.7 - PositionFen::fromFen material balance is White minus Black, kings left out")
+    void materialBalance() {
+        // pawn 1, knight 3, bishop 3, rook 5, queen 9; positive when White is ahead
+        assertEquals(0, PositionFen.fromFen(START).number(PositionFen.MATERIAL));
+        // the starting position without the White queen: Black is a queen ahead
+        assertEquals(-9, PositionFen.fromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1")
+                .number(PositionFen.MATERIAL));
+        // two bare kings; a White rook; then a White rook and pawn against a Black knight, bishop and pawn
+        assertEquals(0, PositionFen.fromFen("k7/8/8/8/8/8/8/K7 w - - 0 1").number(PositionFen.MATERIAL));
+        assertEquals(5, PositionFen.fromFen("k7/8/8/8/8/2R5/8/K7 w - - 0 1").number(PositionFen.MATERIAL));
+        assertEquals(5 + 1 - 3 - 3 - 1,
+                PositionFen.fromFen("kbn5/p7/8/8/8/2R5/P7/K7 b - - 3 20").number(PositionFen.MATERIAL));
+        // the same material on other squares, or with the other side to move, gives the same number
+        assertEquals(-1, PositionFen.fromFen("kbn5/p7/8/8/8/2R5/P7/K7 w - - 0 1").number(PositionFen.MATERIAL));
+        assertEquals(-1, PositionFen.fromFen("k7/8/p1n5/8/6b1/8/P1R5/K7 b - - 0 1").number(PositionFen.MATERIAL));
     }
 
     private static void assertArrayEqualsCounts(int[] expected, int[] actual) {

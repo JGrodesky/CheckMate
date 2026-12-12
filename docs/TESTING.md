@@ -1,6 +1,6 @@
 # Testing notes
 
-`mvn test` runs every automated test in this build (46 at the time of writing). The table maps the
+`mvn test` runs every automated test in this build (51 at the time of writing). The table maps the
 test cases in the design document to the code that runs them, so a reviewer can go from the
 document to a test and back.
 
@@ -20,11 +20,16 @@ Chess rules were checked separately against the standard move-count positions (t
 
 | Doc test | What it covers | Where it lives |
 | --- | --- | --- |
+| 2.1.1.5 | `Dataset::balancedBootstrap` draws as many rows of each label as of every other, with replacement; an empty dataset is refused | `ml/DatasetTest` |
 | 2.1.3.8 | `DecisionTree::splitNode` tries more features when the sampled ones cannot split a node, and leaves identical rows as one mixed leaf | `ml/DecisionTreeTest` |
 | 2.1.3.9 | `DecisionTree::splitNode` splits on the White queen count when the queen is on a different square in every row, and the tree then recognises a queen on a new square | `ml/DecisionTreeTest` |
-| 2.1.7.5 | `PositionFen::fromFen` has 84 features and counts 8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1 pieces at the start; features 70 to 83 are numbers | `ml/PositionFenTest` |
+| 2.1.3.10 | `DecisionTree::splitNode` splits on the material balance (feature 84) when no single count or square separates WHITE, NEUTRAL and BLACK | `ml/DecisionTreeTest` |
+| 2.1.5.5 | `RandomForest::votes`: the three vote counts add up to the number of trees and `evaluate` follows the top vote | `ml/RandomForestTest` |
+| 2.1.7.5 | `PositionFen::fromFen` has 85 features and counts 8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1 pieces at the start, with material balance 0; features 70 to 84 are numbers | `ml/PositionFenTest` |
 | 2.1.7.6 | `PositionFen::fromFen` counts follow the pieces whatever their squares, side to move or clocks; `countFeature` maps each letter | `ml/PositionFenTest` |
+| 2.1.7.7 | `PositionFen::fromFen` material balance is White's points minus Black's (pawn 1, knight 3, bishop 3, rook 5, queen 9, kings 0), whatever the squares, side to move or clocks | `ml/PositionFenTest` |
 | 2.2.1.1 | `MoveRecord::create`: direct reversals, unchanged advantage, neutral and unavailable endpoints | `model/MoveRecordTest` |
+| 2.2.1.2 | `Advantage::aheadText`: "White is ahead", "Black is ahead", "Neither side is ahead" (never "Neutral is ahead") | `model/AdvantageTest` |
 | 2.2.2.1 | `HistoryService::recordAccepted` and `findGameChanging` on toy G1 and G2 | `application/HistoryServiceTest` |
 | 2.2.2.2 | `HistoryService::loadHistory` returns the game that is still being played | `application/HistoryServiceTest` |
 | 2.2.2.3 | A failed save is reported and the move stays in memory | `application/HistoryServiceTest` |
@@ -47,7 +52,7 @@ Chess rules were checked separately against the standard move-count positions (t
 | 3.5.2 | Three hint requests per player per game, refused fourth request, reset, empty result costs nothing | `system/LegalHintSystemTest` |
 | 4.3 | Twenty requests (ten evaluations, ten recommendations), slowest under 2.000 s | `system/PerformanceAcceptanceTest` |
 
-Tests 2.1.3.8, 2.1.3.9, 2.1.7.5, 2.1.7.6, 2.2.2.2, 2.2.2.3, 2.2.3.3, 2.2.4.2, 2.2.4.3, 2.2.5.2, 2.2.6.1, 2.3.1 to 2.3.3, 3.4.1 and
+Tests 2.1.3.8, 2.1.3.9, 2.1.5.5, 2.1.7.5, 2.1.7.6, 2.2.1.2, 2.2.2.2, 2.2.2.3, 2.2.3.3, 2.2.4.2, 2.2.4.3, 2.2.5.2, 2.2.6.1, 2.3.1 to 2.3.3, 3.4.1 and
 3.5.2 were not in the first version of the design document. They were added to it,
 in the section where each one belongs, because each guards behavior that is easy to break and hard
 to see.
@@ -90,7 +95,8 @@ display.
 ## Performance run (test 4.3)
 
 The test installs the trained model if there is one (`PredictionService.withInstalledModel()` reads
-`-Dcheckmate.model` or the bundled `rf-v1.model`) and otherwise falls back to the small model in
+`-Dcheckmate.model` or the bundled `rf-v1.model`, which is committed to the repository, so the test
+normally runs with the real model; its slowest request was 0.014 s) and otherwise falls back to the small model in
 `src/test/java/com/checkmate/TestPositionModel.java`. It prints which one it used, followed by all
 twenty timings with the operation and the FEN. The first measured request at each position starts
 from an empty cache, as the document asks, and the limit applies to the slowest request, not the

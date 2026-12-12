@@ -15,9 +15,10 @@ you have the project zip and nothing else.
 Nothing else is required: the project has no third-party runtime libraries, no database, and no
 network calls.
 
-> **Not included:** a trained model file. The Random Forest classes and the trainer that produces the
-> file are in the `ml` package; see `docs/CLASSIFIER_HANDOFF.md` for how to run it. Until a model
-> file is provided, the app still runs and shows the advantage analysis as unavailable (see
+> **Included:** a trained model, `Code/checkmate/src/main/resources/rf-v1.model` (19.6 MB). You do
+> not have to train anything or download the dataset to run the app. The trainer is only for making a
+> replacement; see `docs/CLASSIFIER_HANDOFF.md`. If the file is ever missing, the app still runs and
+> shows the advantage analysis as unavailable (see
 > [Plugging in the trained model](../README.md#plugging-in-the-trained-model)).
 
 ## Install Java and Maven
@@ -133,7 +134,7 @@ Terminal**.
 mvn test
 ```
 
-All 46 tests should pass in a few seconds. The output shows `Tests run: 46, Failures: 0, Errors: 0`
+All 51 tests should pass in a few seconds. The output shows `Tests run: 48, Failures: 0, Errors: 0`
 and ends with `BUILD SUCCESS`.
 
 **2. Test, build and start the app with one command**

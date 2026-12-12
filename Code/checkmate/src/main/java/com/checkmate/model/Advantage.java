@@ -15,6 +15,18 @@ public enum Advantage {
         };
     }
 
+    /**
+     * The sentence the screens show for a prediction: "White is ahead", "Black is ahead" or, for
+     * NEUTRAL, "Neither side is ahead". (NEUTRAL is not a side, so "Neutral is ahead" would be wrong.)
+     */
+    public String aheadText() {
+        return switch (this) {
+            case WHITE -> "White is ahead";
+            case BLACK -> "Black is ahead";
+            case NEUTRAL -> "Neither side is ahead";
+        };
+    }
+
     /** Text for the screen: "White", "Black" or "Neutral". */
     public String displayName() {
         return switch (this) {

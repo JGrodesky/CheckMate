@@ -87,7 +87,7 @@ Section 2 defines terms used throughout this document. Section 3 lists the user 
 | **Stockfish** | A free, very strong chess engine. It is used in this project only to generate the "ground truth" evaluation scores used to train the classifier — it is not used to play moves in the app itself. |
 | **Random Forest** | A machine-learning algorithm that builds many decision trees from a dataset and combines their votes to make a single, more reliable prediction. Used in this project to predict which side is favored in a position. |
 | **Classifier** | A trained model that assigns a category (here, an "evaluation bucket") to new, unseen input rather than predicting an exact number. |
-| **Features** | What the classifier reads from a position's FEN: the 64 squares as piece letters, the side to move, the four castling rights, the en passant square and the half-move and full-move counters, and how many pieces of each kind are on the board (84 in all). The classifier splits on the squares and the other labels directly and on the counters and piece counts with a threshold. No piece is given a point value. |
+| **Features** | What the classifier reads from a position's FEN: the 64 squares as piece letters, the side to move, the four castling rights, the en passant square and the half-move and full-move counters, how many pieces of each kind are on the board, and the material balance, which is White's piece points minus Black's (85 in all). The classifier splits on the squares and the other labels directly and on the counters, piece counts and material balance with a threshold. The material balance is the one place a piece gets a point value (pawn 1, knight 3, bishop 3, rook 5, queen 9, king 0). |
 | **Evaluation bucket** | One of a small number of categories ( "White advantage," "Balanced," "Black advantage") that a continuous centipawn score is sorted into so it can be predicted by a classifier. |
 | **Swing move** | A move after which the predicted evaluation bucket changes sharply from the bucket before the move — i.e., a move that noticeably shifted who appears to be ahead. |
 | **Legal move generation** | The process of determining, for a given position, every move that is allowed under the rules of chess.  |
@@ -154,7 +154,7 @@ Section 2 defines terms used throughout this document. Section 3 lists the user 
 | **Inputs and source** | A CSV dataset of (FEN, cp, mate) rows from the Kaggle “Chess Evaluations” dataset (kaggle.com/datasets/ronakbadhe/chess-evaluations); configuration values: the White/Neutral/Black centipawn threshold ( ±100cp), the mate-score cap used to convert forced-mate rows to a centipawn-equivalent value ( ±10,000cp); the number of rows to sample from the file (default 20,000) |
 | **Outputs** | A trained Random Forest model file saved to disk; a training report containing accuracy, a confusion matrix, per-feature importances, and a data-cleaning summary (how many rows were kept vs. dropped, and why). |
 | **Precondition** | The dataset file exists |
-| **Algorithm / Action** | 1\. Load the dataset: the file holds millions of rows and is ordered game by game, so a random sample of rows from the whole file is read (20,000 by default). 2\. Clean the row: if the FEN is not a full, well-formed six-field FEN, drop the row and log it. If the row has a mate score instead of a usable cp value, convert it to the capped cp-equivalent value (a shorter mate scores closer to the ±10,000 cap than a longer one) and use that in place of cp. If the row has neither a usable cp value nor a mate score, drop the row and log it. 3\. Read the cleaned row's FEN as the classifier's features: the 64 squares as piece letters, the side to move, the four castling rights, the en passant square (kept only if the side to move has a pawn that could capture there) and the half-move and full-move counters, plus how many of each of the twelve piece letters (P N B R Q K p n b r q k) are on the board, 84 features in all. No piece is given a point value: the classifier splits on the FEN's own labels, and on the two counters and the twelve piece counts, which are numbers. 4\. Check which side the sign of the score belongs to: a clear score should agree with the material on the board, which is measured separately for White-to-move and Black-to-move rows. A group that agrees less than half the time is taken to be written from the side to move and is flipped to White's point of view. Then label the row White / Neutral / Black by applying the configured centipawn threshold to its (possibly mate-derived) cp value. 5\. Split the cleaned, labeled rows into training and test sets (80% / 20%), stratified by class so the split doesn't skew class balance. 6\. Train the Random Forest implementation on the training set using the hyperparameters:  100 trees, sqrt num features split candidates at each node (if none of them can split a node, further features are tried in random order until one can). 7\. Evaluate on the held-out test set; record accuracy, confusion matrix, and feature importances; save the model to disk. |
+| **Algorithm / Action** | 1\. Load the dataset: the file holds millions of rows and is ordered game by game, so a random sample of rows from the whole file is read (20,000 by default). 2\. Clean the row: if the FEN is not a full, well-formed six-field FEN, drop the row and log it. If the row has a mate score instead of a usable cp value, convert it to the capped cp-equivalent value (a shorter mate scores closer to the ±10,000 cap than a longer one) and use that in place of cp. If the row has neither a usable cp value nor a mate score, drop the row and log it. 3\. Read the cleaned row's FEN as the classifier's features: the 64 squares as piece letters, the side to move, the four castling rights, the en passant square (kept only if the side to move has a pawn that could capture there) and the half-move and full-move counters, plus how many of each of the twelve piece letters (P N B R Q K p n b r q k) are on the board and the material balance (White's piece points minus Black's, with pawn 1, knight 3, bishop 3, rook 5, queen 9 and the kings 0), 85 features in all. The classifier splits on the FEN's own labels, and on the two counters, the twelve piece counts and the material balance, which are numbers. The material balance is the only place a piece is given a point value. 4\. Check which side the sign of the score belongs to: a clear score should agree with the material on the board, which is measured separately for White-to-move and Black-to-move rows. A group that agrees less than half the time is taken to be written from the side to move and is flipped to White's point of view. Then label the row White / Neutral / Black by applying the configured centipawn threshold to its (possibly mate-derived) cp value. 5\. Split the cleaned, labeled rows into training and test sets (80% / 20%), stratified by class so the split doesn't skew class balance. 6\. Train the Random Forest implementation on the training set using the hyperparameters:  100 trees, each grown on a class-balanced bootstrap sample (as many White, Neutral and Black rows as each other, drawn with replacement, so the forest does not just favour the commonest label), sqrt num features split candidates at each node (if none of them can split a node, further features are tried in random order until one can). 7\. Evaluate on the held-out test set; record accuracy, confusion matrix, and feature importances; save the model to disk. |
 | **Postcondition** | A trained classifier exists that, given a new FEN, returns a predicted evaluation bucket and a probability for each bucket.  |
 
 ### 1.2 Test the classifier:
@@ -485,7 +485,7 @@ GuidanceController asks RecommenderService for suggestions, which gets the legal
 
 **Raw Features:** FEN: Board position: (string) piece placement, side to move, castling rights, en passant square, move counters
 
-**Features used:** All six FEN fields, read as labels: the 64 squares as piece letters, the side to move, the four castling rights, the en passant square, and the half-move and full-move counters (72 features), plus a count of each kind of piece on the board: White and Black pawns, knights, bishops, rooks, queens and kings (12 more, 84 in all). The counts are plain counts and no piece is given a point value. The en passant square counts only if the side to move has a pawn that could capture there. The rows we checked write it that way, while the app writes it after every double pawn push, so reading both the same way keeps training and play in agreement.
+**Features used:** All six FEN fields, read as labels: the 64 squares as piece letters, the side to move, the four castling rights, the en passant square, and the half-move and full-move counters (72 features), plus a count of each kind of piece on the board: White and Black pawns, knights, bishops, rooks, queens and kings (12 more), and the material balance (1 more, 85 in all). The counts are plain counts. The material balance is White's piece points minus Black's (pawn 1, knight 3, bishop 3, rook 5, queen 9, kings 0); it is the only place a piece is given a point value, and it is there because a forest that can only count pieces needs many splits to work out who is ahead. The en passant square counts only if the side to move has a pawn that could capture there. The rows we checked write it that way, while the app writes it after every double pawn push, so reading both the same way keeps training and play in agreement.
 
 **Rows used:** A random sample of the file (20,000 rows by default), not all of it.
 
@@ -501,7 +501,7 @@ GuidanceController asks RecommenderService for suggestions, which gets the legal
 
 **How the forest reads a position**
 
-A `PositionFen` stores one full FEN (all six fields) and, for training rows, a label. The forest reads the FEN's own labels and also counts how many pieces of each kind are on the board. It gives no piece a point value. A position offers 84 features:
+A `PositionFen` stores one full FEN (all six fields) and, for training rows, a label. The forest reads the FEN's own labels and also counts how many pieces of each kind are on the board. It also works out the material balance, which is the one place a piece gets a point value. A position offers 85 features:
 
 | Features | What | Values |
 |---|---|---|
@@ -512,14 +512,17 @@ A `PositionFen` stores one full FEN (all six fields) and, for training rows, a l
 | 70 | Half-move clock | A whole number, as written in the FEN |
 | 71 | Full-move number | A whole number, as written in the FEN |
 | 72 to 83 | Piece counts: how many White pawns, knights, bishops, rooks, queens and kings are on the board, then how many Black ones (order `P N B R Q K p n b r q k`) | A whole number, counted from the piece placement of the FEN. The starting position gives 8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1. |
+| 84 | Material balance: White's piece points minus Black's, with pawn 1, knight 3, bishop 3, rook 5, queen 9 and the kings 0 | A whole number, positive when White has more material, negative when Black has. The starting position gives 0, and a position in which White has an extra rook gives 5. |
 
-A split on a label feature (0 to 69) asks whether the value equals one label, for example "is there a White pawn on e4?". Each label found in the node is tried, in alphabetical order, and rows that match go left. A split on a number (70 to 83: the two move counters and the twelve piece counts) uses a threshold halfway between two neighbouring values, and values `<=` the threshold go left, for example "are there no White queens?" is a split on feature 76 at 0.5. In every case the first strictly lowest weighted Gini wins. A node looks at 9 randomly chosen features (the whole number part of the square root of 84); if none of the 9 can split its rows, more features are tried, in random order, until one can. A node becomes a leaf only if it is pure or no feature at all can split it.
+A split on a label feature (0 to 69) asks whether the value equals one label, for example "is there a White pawn on e4?". Each label found in the node is tried, in alphabetical order, and rows that match go left. A split on a number (70 to 84: the two move counters, the twelve piece counts and the material balance) uses a threshold halfway between two neighbouring values, and values `<=` the threshold go left, for example "are there no White queens?" is a split on feature 76 at 0.5. In every case the first strictly lowest weighted Gini wins. A node looks at 9 randomly chosen features (the whole number part of the square root of 85); if none of the 9 can split its rows, more features are tried, in random order, until one can. A node becomes a leaf only if it is pure or no feature at all can split it.
 
-Why count the pieces: a split on one square can only say "there is a queen on d1", so a forest that sees nothing else needs one split for every square a queen could stand on. A piece count says "White has no queen" in one split, wherever the queen was, and that is the kind of fact that decides most positions. The counts come straight from the FEN; no piece is worth more than another to the forest.
+Why count the pieces: a split on one square can only say "there is a queen on d1", so a forest that sees nothing else needs one split for every square a queen could stand on. A piece count says "White has no queen" in one split, wherever the queen was, and that is the kind of fact that decides most positions. The counts come straight from the FEN.
+
+Why add the material balance: a count says how many queens there are, but not who is ahead. Telling that from the counts alone takes several splits (one per kind of piece) and the forest often stops before it gets there. The balance, White's piece points minus Black's, gives the answer in one split. It does give pieces a point value, which the earlier version of this design avoided. We added it because a Random Forest trained on the counts alone called most positions with a clear material lead NEUTRAL; with the balance, and with each tree grown on a sample that has as many White, Neutral and Black rows as each other, it named the side that was ahead in about three of every four such positions in held-out rows, instead of two of every five.
 
 **Toy dataset (used by the Random Forest tests below)**
 
-Every toy position is a full FEN on an almost empty board: `k7/8/8/8/E/8/8/K7 w - - H N`. E is the fourth rank (`8` when e4 is empty, `4P3` for a White pawn on e4, `4p3` for a Black pawn on e4), H is the half-move clock and N is the full-move number. Only three things change from row to row: the e4 square (feature 36), the half-move clock (feature 70) and the full-move number (feature 71). The piece counts follow from the e4 square: a White pawn on e4 makes the White pawn count (feature 72) 1, a Black pawn on e4 makes the Black pawn count (feature 78) 1, and every other count is the same in every row. The other squares, the side to move (`w`), castling (`-`) and en passant (`-`) are also the same in every row, so no other feature can split a node. A split on feature 72 or 78 gives the same two groups as a split on feature 36 and the same Gini, and the lowest feature number wins a tie, so the tests below always expect feature 36. For example, R0 is `k7/8/8/8/8/8/8/K7 w - - 70 66`. The target is the class index (0 = WHITE, 1 = NEUTRAL, 2 = BLACK), and the toy set only uses 0 and 1.
+Every toy position is a full FEN on an almost empty board: `k7/8/8/8/E/8/8/K7 w - - H N`. E is the fourth rank (`8` when e4 is empty, `4P3` for a White pawn on e4, `4p3` for a Black pawn on e4), H is the half-move clock and N is the full-move number. Only three things change from row to row: the e4 square (feature 36), the half-move clock (feature 70) and the full-move number (feature 71). The piece counts follow from the e4 square: a White pawn on e4 makes the White pawn count (feature 72) 1, a Black pawn on e4 makes the Black pawn count (feature 78) 1, and every other count is the same in every row. The other squares, the side to move (`w`), castling (`-`) and en passant (`-`) are also the same in every row, so no other feature can split a node. The material balance follows the e4 square too: a White pawn on e4 gives +1 and a Black pawn on e4 gives -1. A split on feature 72, 78 or 84 gives the same two groups as a split on feature 36 and the same Gini, and the lowest feature number wins a tie, so the tests below always expect feature 36. For example, R0 is `k7/8/8/8/8/8/8/K7 w - - 70 66`. The target is the class index (0 = WHITE, 1 = NEUTRAL, 2 = BLACK), and the toy set only uses 0 and 1.
 
 | Row | e4 | Half-move | Full-move | Target |
 |---|---|---|---|---|
@@ -568,6 +571,13 @@ Dataset is static, so each test starts by calling `Dataset.init(rows, seed)`.
  d. **Expected outcome:** With the empty list `bootstrap()` raises an error. With only R7 it returns a sample of exactly \[R7\].  
  e. **Assertion method:** `assertThrows(IllegalArgumentException)`, `assertEquals(List.of(R7), sample)`
 
+**Test 2.1.1.5**  
+ a. **Class::function for testing:** `Dataset::balancedBootstrap`  
+ b. **Input:** `Dataset.init` with 100 rows (10 with class 0, 80 with class 1, 10 with class 2) and one `balancedBootstrap()` call. Then `Dataset.init` with 60 rows of class 1 and 40 of class 2, and one call. Then `Dataset.init` with an empty list.  
+ c. **Scenario:** Every tree is grown on a sample with as many rows of each class as of the others, so a rare class is not drowned out. Sampling is with replacement.  
+ d. **Expected outcome:** The first sample has 99 rows (100 divided by 3 classes, 33 of each), and every row equals one of the 100 original rows. The ten class-0 rows are drawn more than once, so the sample has duplicates. With two classes present, the second sample has 50 rows of class 1 and 50 of class 2 and none of class 0. The empty list raises an error.  
+ e. **Assertion method:** `assertEquals(99, sample.size())`, `assertEquals(33, count(sample, 0))` and the same for classes 1 and 2, `assertTrue(originalRows.containsAll(sample))`, `assertTrue(new HashSet<>(sample).size() < sample.size())`, `assertEquals(50, two[1])`, `assertEquals(50, two[2])`, `assertThrows(IllegalArgumentException)`
+
 #### 2.1.2 `RandomForest::growTree`
 
 **Test 2.1.2.1**  
@@ -593,7 +603,7 @@ Dataset is static, so each test starts by calling `Dataset.init(rows, seed)`.
 
 #### 2.1.3 `DecisionTree::splitNode`
 
-In these tests the tree is grown with all 84 features offered at every node, unless a test says otherwise.
+In these tests the tree is grown with all 85 features offered at every node, unless a test says otherwise.
 
 **Test 2.1.3.1**  
  a. **Class::function for testing:** `DecisionTree::splitNode`  
@@ -647,7 +657,7 @@ In these tests the tree is grown with all 84 features offered at every node, unl
 **Test 2.1.3.8**  
  a. **Class::function for testing:** `DecisionTree::splitNode`  
  b. **Input:** (1) A root node holding 10 rows that differ only in the side to move: 5 with White to move (class 0) and 5 with Black to move (class 2). The tree looks at 1 feature per node, and the test is repeated with 50 different random seeds. (2) A root node holding 8 rows that are all the same position, 4 with label 0 and 4 with label 1, with 1 feature per node.  
- c. **Scenario:** The features drawn at random cannot split the node. In (1), 83 of the 84 possible draws are a feature with the same value in every row, and only feature 64 (side to move) can split the rows. In (2) no feature can split them.  
+ c. **Scenario:** The features drawn at random cannot split the node. In (1), 84 of the 85 possible draws are a feature with the same value in every row, and only feature 64 (side to move) can split the rows. In (2) no feature can split them.  
  d. **Expected outcome:** (1) For every seed, the root splits on feature 64 and both children are pure leaves, so the tree has 3 nodes. More features were tried because the one drawn could not split the rows. (2) The node stays a leaf holding all 8 rows, with distribution \[0.5, 0.5, 0\].  
  e. **Assertion method:** (1) `assertFalse(root.isLeaf())`, `assertEquals(64, root.getFeatureIndex())`, `assertTrue(left.isLeaf() && right.isLeaf())`, `assertEquals(3, tree.nodeCount())` for each seed. (2) `assertTrue(root.isLeaf())`, `assertEquals(8, root.getSampleCount())`, `assertArrayEquals(new double[]{0.5,0.5,0}, root.getDistribution(), 1e-9)`
 
@@ -657,6 +667,13 @@ In these tests the tree is grown with all 84 features offered at every node, unl
  c. **Scenario:** The classes differ only in a piece count. The queen is never on the same square twice, so no single square separates them, but the count does.  
  d. **Expected outcome:** The root splits on feature 76 at a threshold between 0 and 1. Both children are pure leaves, so the tree has 3 nodes. A position with a White queen on a square that was not in the rows is evaluated as class 0 (WHITE), and the kings-only position as class 1 (NEUTRAL).  
  e. **Assertion method:** `assertEquals(76, root.getFeatureIndex())`, `assertTrue(root.isNumeric())`, `assertTrue(root.getThreshold() > 0 && root.getThreshold() < 1)`, `assertTrue(left.isLeaf() && right.isLeaf())`, `assertEquals(3, tree.nodeCount())`, `assertEquals(Advantage.WHITE, tree.evaluate(queenOnD4))`, `assertEquals(Advantage.NEUTRAL, tree.evaluate(kingsOnly))`
+
+**Test 2.1.3.10**  
+ a. **Class::function for testing:** `DecisionTree::splitNode`  
+ b. **Input:** A root node holding 24 rows on an almost empty board. 8 rows (class 0) have one extra White knight, bishop, rook or queen, each on two squares. 8 rows (class 2) have the same extra piece for Black. 8 identical rows (class 1) have only the two kings. All 85 features are offered.  
+ c. **Scenario:** No single piece count or square separates the classes, because the extra piece is of four different kinds, but the material balance is +3 or more in every class-0 row and -3 or less in every class-2 row.  
+ d. **Expected outcome:** The root splits on feature 84 (the material balance), and one child splits on the same feature again, so the tree has 5 nodes: 2 splits and 3 pure leaves. A White rook on d2 (a square and a piece not in the rows) is evaluated as class 0 (WHITE), a Black queen on d2 as class 2 (BLACK), and a White rook against a Black rook as class 1 (NEUTRAL).  
+ e. **Assertion method:** `assertEquals(84, root.getFeatureIndex())`, `assertTrue(root.isNumeric())`, `assertEquals(5, tree.nodeCount())`, `assertEquals(Advantage.WHITE, tree.evaluate(whiteRook))`, `assertEquals(Advantage.BLACK, tree.evaluate(blackQueen))`, `assertEquals(Advantage.NEUTRAL, tree.evaluate(rookEach))`
 
 #### 2.1.4 `TreeNode::traverse`
 
@@ -692,8 +709,8 @@ All of these use a hand-built tree, so they don’t depend on training. The root
 
 **Test 2.1.4.5**  
  a. **Class::function for testing:** `TreeNode::traverse`  
- b. **Input:** A null position, then an attempt to build a split on feature 84  
- c. **Scenario:** Invalid input: no position, or a split on a feature that does not exist (a position has features 0 to 83)  
+ b. **Input:** A null position, then an attempt to build a split on feature 85  
+ c. **Scenario:** Invalid input: no position, or a split on a feature that does not exist (a position has features 0 to 84)  
  d. **Expected outcome:** An error is raised in both cases  
  e. **Assertion method:** `assertThrows(IllegalArgumentException)`
 
@@ -733,6 +750,13 @@ These tests use hand-built trees, so they do not depend on training.
  c. **Scenario:** Three classes, where the winner has a plurality but not a majority. The toy data has no third class, so stub trees are used.  
  d. **Expected outcome:** BLACK wins with 3 of 7 votes  
  e. **Assertion method:** `assertEquals(Advantage.BLACK, forest.evaluate(anySample))`
+
+**Test 2.1.5.5**  
+ a. **Class::function for testing:** `RandomForest::votes` (and `RandomForest::evaluate`)  
+ b. **Input:** A forest of 20 trees with every feature offered at every node, trained on 12 rows with a White queen on four different squares (class 0, WHITE) and 12 identical rows with only the two kings (class 1, NEUTRAL). Then the position with a White queen on d4 (a square not in the rows), the kings-only position, a null position, and a forest that has not been trained.  
+ c. **Scenario:** The three vote counts that the forest's answer is taken from  
+ d. **Expected outcome:** The votes for each position are three numbers that add up to 20. Every tree splits on the White queen count, so the queen-on-d4 position gets (20, 0, 0) and `evaluate` answers WHITE, and the kings-only position gets (0, 20, 0) and `evaluate` answers NEUTRAL. A null position throws `IllegalArgumentException`, and an untrained forest throws `IllegalStateException`.  
+ e. **Assertion method:** `assertEquals(20, v[0] + v[1] + v[2])`, `assertEquals(20, queenVotes[0])`, `assertEquals(20, kingVotes[1])`, `assertEquals(Advantage.WHITE, forest.evaluate(queen))`, `assertEquals(Advantage.NEUTRAL, forest.evaluate(kings))`, `assertThrows(IllegalArgumentException.class, ...)`, `assertThrows(IllegalStateException.class, ...)`
 
 #### 2.1.6 `DecisionTree::evaluate`
 
@@ -800,8 +824,8 @@ These tests use a hand-built tree, so they do not depend on training. Tree P is 
  a. **Class::function for testing:** `PositionFen::fromFen`  
  b. **Input:** The starting position `rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1`  
  c. **Scenario:** The piece counts of a normal position, and which features are numbers  
- d. **Expected outcome:** A position has 84 features. The twelve piece counts (features 72 to 83, in the order P N B R Q K p n b r q k) are 8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1. The half-move clock (70) is 0 and the full-move number (71) is 1. Features 0 to 69 are labels, and features 70 to 83 are numbers.  
- e. **Assertion method:** `assertEquals(84, PositionFen.FEATURES)`, `assertArrayEquals(new int[]{8,2,2,2,1,1,8,2,2,2,1,1}, counts)`, `assertEquals(0, position.number(70))`, `assertEquals(1, position.number(71))`, `assertFalse(PositionFen.isNumeric(f))` for f from 0 to 69 and `assertTrue(PositionFen.isNumeric(f))` for f from 70 to 83
+ d. **Expected outcome:** A position has 85 features. The twelve piece counts (features 72 to 83, in the order P N B R Q K p n b r q k) are 8, 2, 2, 2, 1, 1, 8, 2, 2, 2, 1, 1. The material balance (84) is 0. The half-move clock (70) is 0 and the full-move number (71) is 1. Features 0 to 69 are labels, and features 70 to 84 are numbers.  
+ e. **Assertion method:** `assertEquals(85, PositionFen.FEATURES)`, `assertEquals(84, PositionFen.MATERIAL)`, `assertArrayEquals(new int[]{8,2,2,2,1,1,8,2,2,2,1,1}, counts)`, `assertEquals(0, position.number(84))`, `assertEquals(0, position.number(70))`, `assertEquals(1, position.number(71))`, `assertFalse(PositionFen.isNumeric(f))` for f from 0 to 69 and `assertTrue(PositionFen.isNumeric(f))` for f from 70 to 84
 
 **Test 2.1.7.6**  
  a. **Class::function for testing:** `PositionFen::fromFen`  
@@ -809,6 +833,13 @@ These tests use a hand-built tree, so they do not depend on training. Tree P is 
  c. **Scenario:** The counts follow the pieces that are on the board, wherever they stand, and nothing else  
  d. **Expected outcome:** (a) counts 8, 2, 2, 2, 0, 1, 8, 2, 2, 2, 1, 1: only the White queen count changed. (b) and (c) are the same pieces on other squares and with another side to move and clocks, and both give 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1. (d) has one king each and every other count is 0. The letters `P`, `K`, `p` and `k` map to features 72, 77, 78 and 83; `x` and `-` map to -1.  
  e. **Assertion method:** `assertArrayEquals(expectedCounts, counts)` for each position, `assertEquals(72, PositionFen.countFeature('P'))`, `assertEquals(77, PositionFen.countFeature('K'))`, `assertEquals(78, PositionFen.countFeature('p'))`, `assertEquals(83, PositionFen.countFeature('k'))`, `assertEquals(-1, PositionFen.countFeature('x'))`, `assertEquals(-1, PositionFen.countFeature('-'))`
+
+**Test 2.1.7.7**  
+ a. **Class::function for testing:** `PositionFen::fromFen`  
+ b. **Input:** (a) the starting position; (b) the starting position without the White queen; (c) `k7/8/8/8/8/8/8/K7 w - - 0 1`; (d) `k7/8/8/8/8/2R5/8/K7 w - - 0 1`; (e) `kbn5/p7/8/8/8/2R5/P7/K7 b - - 3 20`; (f) the same pieces with White to move and other clocks, and (g) the same material on other squares with Black to move  
+ c. **Scenario:** The material balance is White's piece points minus Black's, with pawn 1, knight 3, bishop 3, rook 5, queen 9 and the kings 0, wherever the pieces stand and whoever is to move  
+ d. **Expected outcome:** The balance (feature 84) is 0 for (a), -9 for (b), 0 for (c), 5 for (d) and -1 for (e), (f) and (g): a White rook and pawn (6) against a Black knight, bishop and pawn (7).  
+ e. **Assertion method:** `assertEquals(0, a.number(PositionFen.MATERIAL))`, `assertEquals(-9, b.number(PositionFen.MATERIAL))`, `assertEquals(0, c.number(PositionFen.MATERIAL))`, `assertEquals(5, d.number(PositionFen.MATERIAL))`, `assertEquals(-1, e.number(PositionFen.MATERIAL))` and the same for (f) and (g)
 
 ### 2.2 Match history replay and legal hints
 
@@ -857,6 +888,18 @@ Hint fixtures: Z is stalemate with L0=\[\]. At H, Q=(a7,a8,QUEEN), R=(a7,a8,ROOK
  d. **Expected outcome:** The seven `gameChanging` values, in input order, are \[true,true,false,false,false,false,false\]. Only a direct reversal between successful WHITE and BLACK predictions is flagged.
 
  e. **Assertion method:** Use `assertTrue` for the first two results and `assertFalse` for the remaining five. Expected flags are fixed independently of the production method.
+
+**Test 2.2.1.2**
+
+ a. **Class::function for testing:** `Advantage::aheadText`
+
+ b. **Input:** Each of WHITE, BLACK and NEUTRAL.
+
+ c. **Scenario:** Unit test of the sentence the move list, the review panel, the timeline legend and the suggestion list show for a prediction. NEUTRAL is not a side, so it must not read "Neutral is ahead".
+
+ d. **Expected outcome:** WHITE gives "White is ahead", BLACK gives "Black is ahead" and NEUTRAL gives "Neither side is ahead". None of the three contains the word "Neutral". The short names ("White", "Neutral", "Black") that the game-changing note uses are unchanged.
+
+ e. **Assertion method:** `assertEquals` on each sentence and each short name; `assertFalse(text.contains("Neutral"))` for every label.
 
 #### 2.2.2 `HistoryService`
 

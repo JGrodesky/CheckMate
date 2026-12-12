@@ -9,7 +9,8 @@ New here? [`docs/SETUP.md`](docs/SETUP.md) lists exactly what to install and the
 This repository is the build for **Gurkirat Singh's components**: everything except the dataset,
 the Random Forest classes and their training, which are Jude Grodesky's. The move recommender is
 part of this build because it only needs a classifier to ask. The trained model joins the same
-build through one interface and one services file, with no change to the code here (see
+build through one interface and one services file, with no change to the code here. A trained
+model is bundled in the repository, so nobody has to train one before running the app (see
 [Plugging in the trained model](#plugging-in-the-trained-model)).
 
 ## Requirements
@@ -41,7 +42,7 @@ Code: *File → Open Folder…* on that folder, then *Terminal → New Terminal*
    mvn test
    ```
 
-   All 46 tests should pass in a few seconds. The output shows `Tests run: 46, Failures: 0, Errors: 0`
+   All 51 tests should pass in a few seconds. The output shows `Tests run: 48, Failures: 0, Errors: 0`
    and ends with `BUILD SUCCESS`.
 
 2. **Test, build and start the app with one command.** `mvn package` runs the tests first, so a
@@ -105,7 +106,7 @@ it, and the opinion of every move is kept for Match history.
 - The board shows the game at the selected move. Click a move in the list, or a tick on the
   **Advantage timeline**, to step through the game.
 - Each move carries the prediction that was stored when it was played, so opening history never
-  asks the classifier for anything new. Until the trained classifier is plugged in, stored evaluations
+  asks the classifier for anything new. If the model file is missing or cannot be read, stored evaluations
   say "No classifier loaded" instead of inventing a number.
 - The move sheet has **White** and **Black** columns, and every move is also tagged with the side that
   played it. The side is read from the position, not from the move number.
@@ -165,12 +166,15 @@ app starts and installs the forest. `CheckMateApp` already starts with that call
   `java -Dcheckmate.model=C:\models\rf-v1.model -jar target\checkmate.jar`, or
 - if that is not set, the bundled resource `src/main/resources/rf-v1.model`.
 
-`com.checkmate.ml.Trainer` makes the file from the Kaggle data (see below). No model file is bundled
-yet. If there is none, or it cannot be read, the app prints one line to the
+`com.checkmate.ml.Trainer` makes the file from the Kaggle data (see below). **A trained model is
+committed to the repository** as `src/main/resources/rf-v1.model` (19.6 MB, 100 trees, trained on
+100,000 sampled rows of the Kaggle file; `.gitattributes` marks `*.model` as binary so git never changes
+its line endings). `mvn package` puts it inside the jar, and the app uses it with no training and no
+dataset on the machine. Train a new one only to replace it. If the file is missing, or it cannot be read, the app prints one line to the
 error output and carries on: `PredictionService` answers `UNAVAILABLE` (model version `no-model`)
 for every position. The game, the history screens and the storage format all handle that, so
 nothing breaks while the model is still being trained. `docs/CLASSIFIER_HANDOFF.md` shows how to
-download the data and run the trainer, and `PredictionServiceTest` covers a good file, a missing one
+download the data, run the trainer and check what a model file says with `ModelCheck`, and `PredictionServiceTest` covers a good file, a missing one
 and a broken one.
 
 Two tests protect this arrangement: `LayeringTest` fails if any package other than `application`
@@ -182,7 +186,7 @@ installed model automatically when there is one.
 ```bash
 cd CheckMate-2/Code/checkmate
 
-mvn test                 # 46 tests
+mvn test                 # 51 tests
 mvn package              # runs the tests, then builds target/checkmate.jar with a Main-Class manifest
 mvn compile exec:java    # run from Maven without building the jar
 java -jar target/checkmate.jar
@@ -200,8 +204,8 @@ src/main/java/com/checkmate/
 ├── application/               rules engine, services (game, history, replay, hints, recommender),
 │                              PredictionService (loads the one forest)
 ├── ml/                        the Random Forest: Dataset, PositionFen (a full FEN and a label),
-│                              TreeNode, DecisionTree, RandomForest, and Trainer (builds the model
-│                              file from the CSV)
+│                              TreeNode, DecisionTree, RandomForest, Trainer (builds the model
+│                              file from the CSV) and ModelCheck (shows what a model file says)
 └── ui/                        theme, board, move list, timeline, play and review screens
 ```
 
@@ -210,14 +214,16 @@ model`. Only `PredictionService` uses the `ml` package.
 
 ## Tests
 
-`mvn test` runs 46 tests. There are no tests for the screens, only for the parts that are hard to
+`mvn test` runs 51 tests. There are no tests for the screens, only for the parts that are hard to
 check by looking at the app.
 
-- `MoveRecordTest` (2.2.1.1), `HistoryServiceTest` (2.2.2.1 to 2.2.2.3), `ReplayServiceTest`
+- `MoveRecordTest` (2.2.1.1), `AdvantageTest` (2.2.1.2), `HistoryServiceTest` (2.2.2.1 to 2.2.2.3), `ReplayServiceTest`
   (2.2.3.1 to 2.2.3.3), `MatchRepositoryTest` (2.2.4.1 to 2.2.4.3), `HintServiceTest` (2.2.5.1 and
   2.2.5.2) and `HintBudgetTest` (2.2.6.1).
-- `DecisionTreeTest` (2.1.3.8 and 2.1.3.9) and `PositionFenTest` (2.1.7.5 and 2.1.7.6) cover how the
-  forest splits a node and how a position becomes 84 features, piece counts included.
+- `DatasetTest` (2.1.1.5), `DecisionTreeTest` (2.1.3.8 to 2.1.3.10), `RandomForestTest` (2.1.5.5) and
+  `PositionFenTest` (2.1.7.5 to 2.1.7.7) cover how a class-balanced sample is drawn, how the forest
+  splits a node, how its trees vote and how a position becomes 85 features, piece counts and the
+  material balance included.
 - `PredictionServiceTest` (2.3.1 and 2.3.2) and `LayeringTest` (2.3.3) cover the seam with the
   classifier.
 - `MatchHistorySystemTest` (3.3.1), `AlternativeLineSystemTest` (3.3.2),

@@ -1,0 +1,2 @@
+# The trained model is binary: never let git change its line endings.
+*.model binary

@@ -2,15 +2,19 @@
 
 A two-player chess game for one device, with match history, game-changing-move detection, legal
 hints, move suggestions in the history, resignation and "Try alternative" replay. Written in Java 17 with Swing,
-with no external runtime dependencies.
+with no external runtime dependencies. A Random Forest classifier, trained on Stockfish-scored
+positions, judges who is ahead after every move.
 
-New here? [`docs/SETUP.md`](docs/SETUP.md) lists exactly what to install and the commands to run.
+This is the whole project of Team 7. It has two folders at the top level:
 
-This repository is the build for **Gurkirat Singh's components**: everything except the dataset,
-the Random Forest classes and their training, which are Jude Grodesky's. The move recommender is
-part of this build because it only needs a classifier to ask. The trained model joins the same
-build through one interface and one services file, with no change to the code here. A trained
-model is bundled in the repository, so nobody has to train one before running the app (see
+| Folder | What is in it |
+| --- | --- |
+| [`code/`](code) | The program: `pom.xml`, `src/main/java/com/checkmate` (the classifier is in the `ml` package), the trained model `src/main/resources/rf-v1.model`, `samples/` (two saved games), `tools/` (dataset download script) and `docs/` (the project report and the guides). |
+| [`tests/`](tests) | All JUnit tests, in the package folders `tests/com/checkmate/...`. The unit tests of the classifier are in `tests/com/checkmate/ml`. |
+
+New here? [`code/docs/SETUP.md`](code/docs/SETUP.md) lists exactly what to install and the commands to run.
+The full report is `code/docs/Team_7_Project_1_Final.docx` (the same text is in the `.md` file next to it).
+A trained model is bundled in the repository, so nobody has to train one before running the app (see
 [Plugging in the trained model](#plugging-in-the-trained-model)).
 
 ## Requirements
@@ -32,9 +36,10 @@ mvn -version       # prints the Java version Maven will use
 ## Building, testing and running
 
 Installing the JDK and Maven on Linux, macOS and Windows is covered step by step in
-[`docs/SETUP.md`](docs/SETUP.md). Once `java -version` and `mvn -version` both work, everything runs
-from a terminal opened in `CheckMate-2/Code/checkmate`, the folder that contains `pom.xml` (in VS
-Code: *File → Open Folder…* on that folder, then *Terminal → New Terminal*).
+[`code/docs/SETUP.md`](code/docs/SETUP.md). Once `java -version` and `mvn -version` both work, everything runs
+from a terminal opened in the `code` folder, the one that contains `pom.xml` (in VS
+Code: *File → Open Folder…* on that folder, then *Terminal → New Terminal*). Maven finds the tests
+in `../tests`.
 
 1. **Run the tests** (the same on every system).
 
@@ -42,7 +47,7 @@ Code: *File → Open Folder…* on that folder, then *Terminal → New Terminal*
    mvn test
    ```
 
-   All 51 tests should pass in a few seconds. The output shows `Tests run: 48, Failures: 0, Errors: 0`
+   All 51 tests should pass in a few seconds. The output shows `Tests run: 51, Failures: 0, Errors: 0`
    and ends with `BUILD SUCCESS`.
 
 2. **Test, build and start the app with one command.** `mvn package` runs the tests first, so a
@@ -101,7 +106,7 @@ it, and the opinion of every move is kept for Match history.
 
 - Saved games are listed newest first; the newest opens automatically.
 - The **pencil** on a row renames a saved game; an empty name goes back to the automatic
-  "Game 3a3a5e57" label. The **✕** deletes that game after a confirmation, and **Delete all games**
+  "Game 3a3a5e57" label. The **cross** deletes that game after a confirmation, and **Delete all games**
   clears the folder. Deleting a game also deletes any alternative lines that belonged to it.
 - The board shows the game at the selected move. Click a move in the list, or a tick on the
   **Advantage timeline**, to step through the game.
@@ -117,24 +122,26 @@ it, and the opinion of every move is kept for Match history.
   move. The board becomes interactive; the original game file is never written to, and a banner
   says so. **Return to original** goes back to the saved line.
 - **Suggested moves** (on both history screens) asks the classifier to judge every legal move and
-  lists the ones that leave the side to move ahead. It needs the trained classifier. Choosing one
+  lists the ones that leave the side to move ahead (or, when there are none, the ones that keep the
+  position level, and the list says which it is). It needs the trained classifier. Choosing one
   plays it inside an alternative line; it never touches the saved game.
 
-## Sample game
+## Sample games
 
-`Code/checkmate/samples/games/` contains a hand-written game (G1) for the usability session. Copy it
-into the games folder from the outer `CheckMate-2` folder. Linux and macOS:
+`code/samples/games/` holds two saved games: a hand-written three-move game (G1, used by the
+usability session) and the Immortal Game of 1851 with the labels of the trained classifier (two
+flagged moves). Copy them into the games folder from the `code` folder. Linux and macOS:
 
 ```bash
 mkdir -p ~/.checkmate/games
-cp Code/checkmate/samples/games/00000000-0000-0000-0000-000000000001.json ~/.checkmate/games/
+cp samples/games/*.json ~/.checkmate/games/
 ```
 
 Windows (PowerShell):
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\.checkmate\games"
-Copy-Item Code\checkmate\samples\games\00000000-0000-0000-0000-000000000001.json "$HOME\.checkmate\games\"
+Copy-Item samples\games\*.json "$HOME\.checkmate\games\"
 ```
 
 ## Where games are stored
@@ -154,7 +161,7 @@ Pass another folder as the only argument to keep games somewhere else:
 java -cp target/classes com.checkmate.CheckMateApp /tmp/checkmate-games
 ```
 
-The file format is documented in [`docs/STORAGE.md`](docs/STORAGE.md).
+The file format is documented in [`code/docs/STORAGE.md`](code/docs/STORAGE.md).
 
 ## Plugging in the trained model
 
@@ -167,15 +174,22 @@ app starts and installs the forest. `CheckMateApp` already starts with that call
 - if that is not set, the bundled resource `src/main/resources/rf-v1.model`.
 
 `com.checkmate.ml.Trainer` makes the file from the Kaggle data (see below). **A trained model is
-committed to the repository** as `src/main/resources/rf-v1.model` (19.6 MB, 100 trees, trained on
+committed to the repository** as `code/src/main/resources/rf-v1.model` (19.6 MB, 100 trees, trained on
 100,000 sampled rows of the Kaggle file; `.gitattributes` marks `*.model` as binary so git never changes
 its line endings). `mvn package` puts it inside the jar, and the app uses it with no training and no
 dataset on the machine. Train a new one only to replace it. If the file is missing, or it cannot be read, the app prints one line to the
 error output and carries on: `PredictionService` answers `UNAVAILABLE` (model version `no-model`)
-for every position. The game, the history screens and the storage format all handle that, so
-nothing breaks while the model is still being trained. `docs/CLASSIFIER_HANDOFF.md` shows how to
-download the data, run the trainer and check what a model file says with `ModelCheck`, and `PredictionServiceTest` covers a good file, a missing one
+for every position. The game, the history screens and the storage format all handle that.
+`code/docs/CLASSIFIER_HANDOFF.md` shows how to download the data, run the trainer and check what a
+model file says with `ModelCheck`, and `PredictionServiceTest` covers a good file, a missing one
 and a broken one.
+
+The forest is not asked about a position in which the side to move has no legal move: there
+`PredictionService` answers from the rules (the side that gave checkmate is ahead, a stalemate is
+level).
+
+On held-out data the shipped model scores 66.1%, below the 80% the requirement asks for (see
+`code/docs/CLASSIFIER_HANDOFF.md` and the report). It labels most positions of an ordinary game as level.
 
 Two tests protect this arrangement: `LayeringTest` fails if any package other than `application`
 imports `ml`, or if `ml` imports anything except `model`, and `PerformanceAcceptanceTest` uses the
@@ -184,7 +198,7 @@ installed model automatically when there is one.
 ## Command line
 
 ```bash
-cd CheckMate-2/Code/checkmate
+cd code
 
 mvn test                 # 51 tests
 mvn package              # runs the tests, then builds target/checkmate.jar with a Main-Class manifest
@@ -192,21 +206,29 @@ mvn compile exec:java    # run from Maven without building the jar
 java -jar target/checkmate.jar
 ```
 
-On Windows use `cd CheckMate-2\Code\checkmate` and `java -jar target\checkmate.jar`.
+On Windows use `java -jar target\checkmate.jar`.
 
 ## Project layout
 
 ```
-src/main/java/com/checkmate/
-├── CheckMateApp.java          window, navigation, object wiring
-├── model/                     Move, Position, MoveRecord, GameSession, ReplayBranch, results
-├── data/                      JSON reader/writer, MatchRepository, HintUsageLog
-├── application/               rules engine, services (game, history, replay, hints, recommender),
-│                              PredictionService (loads the one forest)
-├── ml/                        the Random Forest: Dataset, PositionFen (a full FEN and a label),
-│                              TreeNode, DecisionTree, RandomForest, Trainer (builds the model
-│                              file from the CSV) and ModelCheck (shows what a model file says)
-└── ui/                        theme, board, move list, timeline, play and review screens
+code/
+├── pom.xml                    the build; testSourceDirectory points at ../tests
+├── samples/games/             two saved games for the match history
+├── tools/download_dataset.py  downloads the Kaggle dataset for the trainer
+├── docs/                      report, SETUP, TESTING, STORAGE, CLASSIFIER_HANDOFF, images
+└── src/main/
+    ├── resources/rf-v1.model  the trained model
+    └── java/com/checkmate/
+        ├── CheckMateApp.java  window, navigation, object wiring
+        ├── model/             Move, Position, MoveRecord, GameSession, ReplayBranch, results
+        ├── data/              JSON reader/writer, MatchRepository, HintUsageLog
+        ├── application/       rules engine, services (game, history, replay, hints, recommender),
+        │                      PredictionService (loads the one forest)
+        ├── ml/                the Random Forest: Dataset, PositionFen (a full FEN and a label),
+        │                      TreeNode, DecisionTree, RandomForest, Trainer (builds the model
+        │                      file from the CSV) and ModelCheck (shows what a model file says)
+        └── ui/                theme, board, move list, timeline, play and review screens
+tests/com/checkmate/           JUnit tests, one folder per package, plus Fixtures and TestPositionModel
 ```
 
 The dependency direction is one way: `ui → application → data → model`, and `application → ml →
@@ -230,22 +252,9 @@ check by looking at the app.
   `RecommendationSystemTest` (3.4.1), `LegalHintSystemTest` (3.5.1 and 3.5.2) and
   `PerformanceAcceptanceTest` (4.3).
 
-Every one of these is described in the design document under the same number. `docs/TESTING.md`
+Every one of these is described in the report under the same number. `code/docs/TESTING.md`
 maps each test case to the test that implements it. The usability study (4.2) is done by hand
 with participants and has no automated test.
-
-## Additions beyond the submitted document
-
-These go beyond the first version of the design. All but the last are written into the matching
-parts of the corrected project document. 
-
-- Resignation, stored as the game status `RESIGNED` with the resigning side.
-- Rename and delete for saved games, and a title and end time in the game file.
-- `GameController`, the play screen's way into `GameService`.
-- A hand-written sample game for the usability session.
-- Loading the one trained forest from a model file (`RandomForest::loadModel`, called by
-  `PredictionService::withInstalledModel`).
-- A captured-pieces tray and a White/Black move sheet on the play screen (screen details only).
 
 ## Limits
 
